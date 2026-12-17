@@ -147,14 +147,16 @@ differs from the plan above, and why:
 
 ## Status
 
-Implemented in GPUI `24efc3ca` on `external-texture`. In `review`, not
-`done`, because two criteria need a real window, which only the ZSCAD-005
-example provides:
+Implemented in GPUI `24efc3ca` on `external-texture`. Still in `review`,
+not `done`, because one criterion is open:
 
-- `replace` every frame for 10 s in a window. Covered so far by a 60-frame
-  headless test that keeps the cache at one bind group, validated.
-- Validation on more than one driver. Only NVIDIA (RTX 5070 Ti, Vulkan,
-  driver 620.85.02) is available; no Intel or AMD.
+- Done with ZSCAD-005 (GPUI `bff0efd1`): `replace` every frame in a real
+  window. `cargo run -p gpui --example external_texture --
+  --resize-every-frame` ran 12 s on Wayland and 12 s on X11 (XWayland), as
+  a debug build with validation on, and logged no GPU errors.
+- Open: validation on more than one driver. Only NVIDIA (RTX 5070 Ti,
+  Vulkan, driver 620.85.02) is available; no Intel or AMD. Mesa's software
+  Vulkan driver (lavapipe, `vulkan-swrast`) is not installed either.
 
 The pixel comparison with a quad already passes headless, ahead of the
 ZSCAD-005 visual test. macOS and Windows were not built (no targets).
