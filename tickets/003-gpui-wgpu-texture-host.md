@@ -5,7 +5,7 @@ epic: A, GPUI external textures
 repo: gpui
 depends_on: [ZSCAD-002]
 estimate: 5d
-status: todo
+status: review
 ---
 
 ## Context
@@ -96,6 +96,68 @@ impl ExternalTextureRegistration {
 - Unit tests for the registry (register, replace, drop, generation bump).
 - Headless renderer test drawing a solid-colour external texture and reading
   back pixels (uses the existing headless renderer support).
+
+## Implementation notes
+
+Checked against GPUI at `e4d4a78e` (wgpu 31.0.1) before coding. Where the code
+differs from the plan above, and why:
+
+- `register` and `replace` take a `&wgpu::Texture`, not a `wgpu::TextureView`.
+  In wgpu 31 a view does not expose its format, and the renderer needs the
+  format to validate the texture and to pick its colour handling. The host
+  creates the default view itself.
+- Both return `Result<_, UnsupportedExternalTexture>`: the texture must be 2D,
+  one layer, single-sampled, have `TEXTURE_BINDING` usage, and use one of
+  `supported_formats()`. A bad texture is rejected where it comes in, not
+  found out at draw time.
+- Colour rule, decided by the format: `Rgba8Unorm`/`Bgra8Unorm` hold
+  sRGB-encoded colours, like the rest of GPUI, and are sampled as they are.
+  The `*Srgb` formats and `Rgba16Float` hold linear colours and are encoded to
+  sRGB in the shader. All are premultiplied, as `ExternalTextureHost` says.
+- One host per `WgpuContext`, so per device. All windows that share the
+  context share the host and its registry. Device recovery creates a new
+  context and therefore a new host with a new `device_generation()`, so
+  entries from the old generation are dropped with the old host. Generations
+  and ids come from process-wide counters: an id from an old host can never
+  name a texture of a new one. The generation lives only on the host
+  (`WgpuContext::texture_host()`), not on the context too.
+- `TextureSampling` is per primitive, but a batch is a run of one texture id.
+  The bind group holds a linear and a nearest sampler, and the shader picks
+  one per instance, so bind groups are cached by `(id, revision)` alone.
+- Optional device features: `WgpuContext::request_optional_features(features)`
+  is process-wide and applies to every device created afterwards, including
+  after recovery. Call it before the first window opens. Only what the adapter
+  supports is requested.
+- wgpu 31 cannot tell which device a texture belongs to. Textures must come
+  from `host.device()`; this is documented, not checked.
+- The sprite draw call became `draw_textured_instances`, shared by sprites
+  and external textures. The bind group cache keeps only the ids the current
+  scene paints, so its size is bounded by what is on screen.
+- `WgpuHeadlessRenderer::external_texture_host()` exists so that the renderer
+  tests (and ZSCAD-005) can register textures. Whether headless *windows* hand
+  out a host is ZSCAD-004's decision.
+- Validation: GPUI creates instances with `InstanceFlags::default()`, which in
+  debug builds is `InstanceFlags::debugging()`, and it does not read
+  `WGPU_VALIDATION`. The headless tests run validated, and the headless
+  renderer turns any uncaptured wgpu error into a test failure.
+- On wasm, wgpu types are not `Send + Sync`, so `WgpuTextureHost` does not
+  implement `ExternalTextureHost` there. The draw pass and the WebGL decoder
+  are built for every target; whether web windows hand out a host is
+  ZSCAD-004's decision.
+
+## Status
+
+Implemented in GPUI `24efc3ca` on `external-texture`. In `review`, not
+`done`, because two criteria need a real window, which only the ZSCAD-005
+example provides:
+
+- `replace` every frame for 10 s in a window. Covered so far by a 60-frame
+  headless test that keeps the cache at one bind group, validated.
+- Validation on more than one driver. Only NVIDIA (RTX 5070 Ti, Vulkan,
+  driver 620.85.02) is available; no Intel or AMD.
+
+The pixel comparison with a quad already passes headless, ahead of the
+ZSCAD-005 visual test. macOS and Windows were not built (no targets).
 
 ## Out of scope
 
