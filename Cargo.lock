@@ -11814,6 +11814,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "native_plugin"
+version = "0.1.0"
+dependencies = [
+ "collections",
+ "gpui",
+ "log",
+ "menu",
+ "project",
+ "settings",
+ "ui",
+ "workspace",
+ "ztracing",
+]
+
+[[package]]
 name = "nbformat"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -23383,6 +23398,7 @@ dependencies = [
  "zed_actions",
  "zed_credentials_provider",
  "zed_env_vars",
+ "zed_plugins",
  "zlog",
  "zlog_settings",
  "ztracing",
@@ -23562,6 +23578,14 @@ name = "zed_html"
 version = "0.3.2"
 dependencies = [
  "zed_extension_api 0.7.0",
+]
+
+[[package]]
+name = "zed_plugins"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "native_plugin",
 ]
 
 [[package]]

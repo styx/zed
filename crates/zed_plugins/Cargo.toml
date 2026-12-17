@@ -1,0 +1,18 @@
+[package]
+name = "zed_plugins"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/zed_plugins.rs"
+test = false
+doctest = false
+
+[dependencies]
+gpui.workspace = true
+native_plugin.workspace = true
