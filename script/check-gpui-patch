@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Fails when the dependency graph links more than one copy of a GPUI crate,
+# which happens when the `[patch]` section that redirects GPUI to a fork
+# misses a crate that Zed depends on directly.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+packages=$(cargo tree --workspace --target all --edges normal,build,dev \
+    --prefix none --format '{p}' |
+    grep -E '^gpui[-_a-z]* v' |
+    sed -e 's/ (\*)$//' |
+    sort -u)
+
+duplicates=$(echo "$packages" | awk '{ print $1 }' | uniq -d)
+
+if [[ -n "$duplicates" ]]; then
+    echo "error: more than one copy of these GPUI crates is linked:" >&2
+    for name in $duplicates; do
+        echo "$packages" | awk -v name="$name" '$1 == name { print "  " $0 }' >&2
+    done
+    echo "add them to the [patch] section for zed-industries/gpui in Cargo.toml" >&2
+    exit 1
+fi
+
+echo "ok: one copy of each GPUI crate"
+echo "$packages" | awk '$1 == "gpui" { print "  " $0 }'

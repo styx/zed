@@ -1063,3 +1063,22 @@ nonminimal_bool = "allow"
 # this workspace on purpose.
 [workspace.metadata.dylint]
 libraries = [{ path = "tooling/lints" }]
+
+# Resolve GPUI from the fork that carries the external-texture work, without
+# touching the `[workspace.dependencies]` lines above. Patch every crate Zed
+# depends on directly from that repository, or two copies of GPUI get linked;
+# `script/check-gpui-patch` verifies this.
+#
+# To develop against a local checkout, replace each `git`/`branch` pair with
+# `path = "../gpui/crates/<dir>"`, where `<dir>` is the crate's folder in the
+# GPUI repository (`gpui`, `gpui_macros`, `gpui_platform`, `gpui_shared_string`,
+# `gpui_util`, `http_client`, `refineable`, `sum_tree`). Don't commit that.
+[patch."https://github.com/zed-industries/gpui"]
+gpui = { git = "https://github.com/styx/gpui", branch = "external-texture" }
+gpui_macros = { package = "gpui-macros", git = "https://github.com/styx/gpui", branch = "external-texture" }
+gpui_platform = { git = "https://github.com/styx/gpui", branch = "external-texture" }
+gpui_shared_string = { git = "https://github.com/styx/gpui", branch = "external-texture" }
+gpui_util = { git = "https://github.com/styx/gpui", branch = "external-texture" }
+http_client = { package = "gpui_http_client", git = "https://github.com/styx/gpui", branch = "external-texture" }
+refineable = { package = "gpui_refineable", git = "https://github.com/styx/gpui", branch = "external-texture" }
+sum_tree = { package = "gpui_sum_tree", git = "https://github.com/styx/gpui", branch = "external-texture" }
