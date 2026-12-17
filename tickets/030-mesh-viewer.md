@@ -32,6 +32,14 @@ Crate `plugins/mesh_viewer`, implementing `NativePlugin` (`id = "mesh-viewer"`).
 - Status bar item (only while active): triangles, size (X×Y×Z), units.
 - Settings `mesh_viewer.enabled_extensions`, default `["stl", "3mf", "obj", "off"]`.
 
+## Touches existing code
+
+- `crates/zed_plugins/Cargo.toml`: optional `mesh_viewer` dependency and the
+  feature `mesh_viewer = ["dep:mesh_viewer"]`.
+- `crates/zed_plugins/src/zed_plugins.rs`: one
+  `#[cfg(feature = "mesh_viewer")]` element in the `vec![...]`.
+- `crates/zed/Cargo.toml`: feature `plugin-mesh-viewer = ["zed_plugins/mesh_viewer"]`.
+
 ## Acceptance criteria
 
 - Opening each format from the project panel shows the model; colours from

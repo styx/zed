@@ -46,6 +46,14 @@ Crate `plugins/openscad/openscad_preview` (`NativePlugin`, `id = "openscad"`).
   but `import()` reads files: follow project trust settings, and refuse to
   evaluate in untrusted worktrees until trusted (shown in the preview).
 
+## Touches existing code
+
+- `crates/zed_plugins/Cargo.toml`: optional `openscad_preview` dependency and the
+  feature `openscad = ["mesh_viewer", "dep:openscad_preview"]`.
+- `crates/zed_plugins/src/zed_plugins.rs`: one
+  `#[cfg(feature = "openscad")]` element in the `vec![...]`.
+- `crates/zed/Cargo.toml`: feature `plugin-openscad = ["zed_plugins/openscad"]`.
+
 ## Acceptance criteria
 
 - Typing in a `.scad` buffer updates the preview within debounce + render
