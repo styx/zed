@@ -10850,6 +10850,7 @@ dependencies = [
  "language",
  "log",
  "markdown",
+ "preview_registry",
  "project",
  "serde_json",
  "settings",
@@ -18277,12 +18278,16 @@ dependencies = [
 name = "svg_preview"
 version = "0.1.0"
 dependencies = [
+ "editor",
  "file_icons",
  "gpui",
  "language",
  "multi_buffer",
+ "preview_registry",
  "project",
+ "serde_json",
  "ui",
+ "util",
  "workspace",
  "zed_actions",
 ]
@@ -18597,6 +18602,7 @@ dependencies = [
  "indexmap 2.14.2",
  "log",
  "picker",
+ "preview_registry",
  "project",
  "proptest",
  "schemars 1.0.4",
@@ -23345,6 +23351,7 @@ dependencies = [
  "picker",
  "pkg-config",
  "pretty_assertions",
+ "preview_registry",
  "profiling",
  "project",
  "project_bookmarks",

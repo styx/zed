@@ -170,6 +170,7 @@ outline_panel.workspace = true
 parking_lot.workspace = true
 paths.workspace = true
 picker.workspace = true
+preview_registry.workspace = true
 profiling.workspace = true
 project.workspace = true
 project_panel.workspace = true

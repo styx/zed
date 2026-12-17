@@ -2450,6 +2450,8 @@ mod tests {
         WorkspaceId, open_paths,
     };
 
+    use preview_registry::PreviewPlacement;
+
     use super::{
         MarkdownPreviewView, handle_url_click, open_preview_url, reset_persisted_font_size,
     };
@@ -3767,6 +3769,68 @@ mod tests {
                 other_editor.entity_id()
             );
         });
+    }
+
+    #[gpui::test]
+    async fn quick_action_bar_previews_markdown_files(cx: &mut TestAppContext) {
+        let (project, workspace, multi_workspace) = markdown_workspace(
+            cx,
+            json!({ "note.md": "# Note\n", "other.txt": "Other\n" }),
+            false,
+        )
+        .await;
+        let other =
+            open_project_file(cx, &project, &multi_workspace, "other.txt", None, true).await;
+        let note = open_project_file(cx, &project, &multi_workspace, "note.md", None, true).await;
+        let provider = cx.update(|cx| {
+            assert!(preview_registry::provider_for(other.as_ref(), cx).is_none());
+            preview_registry::provider_for(note.as_ref(), cx).expect("Markdown has a preview")
+        });
+        assert_eq!(provider.id(), "toggle-markdown-preview");
+        assert_eq!(provider.tooltip(), "Preview Markdown");
+        assert_eq!(provider.open_action().name(), "markdown::OpenPreview");
+        let note_pane = workspace.read_with(cx, |workspace, _| {
+            workspace.pane_for(note.as_ref()).expect("note is open")
+        });
+        let previews_by_pane = |cx: &mut TestAppContext| {
+            workspace.read_with(cx, |workspace, cx| {
+                workspace
+                    .panes()
+                    .iter()
+                    .map(|pane| {
+                        let previews = pane.read(cx).items_of_type::<MarkdownPreviewView>();
+                        (pane.clone(), previews.count())
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        let open_preview = |placement, cx: &mut TestAppContext| {
+            multi_workspace
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |workspace, cx| {
+                        preview_registry::open_preview(
+                            provider.as_ref(),
+                            note.as_ref(),
+                            placement,
+                            workspace,
+                            window,
+                            cx,
+                        )
+                    })
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+
+        open_preview(PreviewPlacement::InPane, cx);
+        assert_eq!(previews_by_pane(cx), vec![(note_pane.clone(), 1)]);
+
+        open_preview(PreviewPlacement::ToTheSide, cx);
+        let previews = previews_by_pane(cx);
+        assert_eq!(previews.len(), 2, "the second preview opens in a split");
+        assert_eq!(previews[0], (note_pane, 1));
+        assert_eq!(previews[1].1, 1);
     }
 
     #[gpui::test]
