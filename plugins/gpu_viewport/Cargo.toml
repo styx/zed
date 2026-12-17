@@ -1,0 +1,43 @@
+[package]
+name = "gpu_viewport"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+description = "A GPUI element that renders a 3D scene with wgpu on GPUI's own device"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/gpu_viewport.rs"
+doctest = false
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+gpui.workspace = true
+log.workspace = true
+thiserror.workspace = true
+ui.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+anyhow.workspace = true
+gpui_renderer_wgpu.workspace = true
+util.workspace = true
+
+[dev-dependencies]
+assets.workspace = true
+env_logger.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+settings = { workspace = true, features = ["test-support"] }
+theme.workspace = true
+theme_settings.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
+gpui_renderer_wgpu = { workspace = true, features = ["headless-renderer"] }
+
+[[example]]
+name = "viewport"
+path = "examples/viewport.rs"
