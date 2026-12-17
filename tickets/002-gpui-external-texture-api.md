@@ -5,7 +5,7 @@ epic: A, GPUI external textures
 repo: gpui
 depends_on: [ZSCAD-001]
 estimate: 3d
-status: review
+status: done
 ---
 
 ## Context
@@ -136,6 +136,13 @@ Where the code differs from the plan above, and why:
   doesn't build its tests without them. That leaves ZSCAD-004 with the web
   and headless decisions only.
 - Release note: `release_notes/added/external-texture-api.md`.
+
+## Status
+
+Done. Its last open criterion, building on all targets, was met with
+ZSCAD-004: `cargo check` of gpui and every renderer crate passes on Linux,
+`aarch64-apple-darwin`, `x86_64-pc-windows-msvc` and
+`wasm32-unknown-unknown`. Nothing was linked for macOS or Windows.
 
 ## Out of scope
 
