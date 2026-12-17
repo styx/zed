@@ -5,7 +5,7 @@ epic: A, GPUI external textures
 repo: gpui
 depends_on: [ZSCAD-001]
 estimate: 3d
-status: todo
+status: review
 ---
 
 ## Context
@@ -108,6 +108,34 @@ pub struct ExternalTextureOptions {
   different ids form separate batches.
 - Rustdoc on every public item, with a short example in the
   `ExternalTextureHost` docs.
+
+## Implementation notes
+
+Where the code differs from the plan above, and why:
+
+- The public types (`ExternalTextureId`, `ExternalTextureHost`,
+  `ExternalTextureOptions`, `TextureSampling`) live in a new module,
+  `crates/gpui/src/external_texture.rs`, so `scene.rs` only gains
+  `PaintExternalTexture` and the batching arm.
+- `ExternalTextureId` has `new(NonZeroU64)` and `get()`, so the backend host
+  (ZSCAD-003) can mint ids in its own crate.
+- `ExternalTextureOptions` implements `Default` by hand (opacity 1.0) instead
+  of deriving it, and also derives `PartialEq`.
+- Draw order: `PrimitiveKind::ExternalTexture` sits between
+  `PolychromeSprite` and `Surface`, and shares a draw order with overlapping
+  primitives of its own kind or lower, as `Surface` does. Within one draw
+  order, external textures are sorted by order alone, not by texture id like
+  sprites. Overlapping textures can share a draw order, so sorting them by id
+  would draw them out of paint order. A batch is a run of consecutive textures
+  with the same id.
+- `Window::paint_external_texture` scales the corner radii, clamps them to the
+  snapped bounds, and multiplies the opacity by the element opacity, the way
+  `paint_image` does.
+- The empty `PrimitiveBatch::ExternalTextures` arms in `gpui_renderer_wgpu`,
+  `gpui_renderer_metal` and `gpui_renderer_d3d11` landed here, because `gpui`
+  doesn't build its tests without them. That leaves ZSCAD-004 with the web
+  and headless decisions only.
+- Release note: `release_notes/added/external-texture-api.md`.
 
 ## Out of scope
 

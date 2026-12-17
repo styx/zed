@@ -16,9 +16,10 @@ feature is unavailable.
 
 ## Scope
 
-- `gpui_renderer_metal`, `gpui_renderer_d3d11`: add the
-  `PrimitiveBatch::ExternalTextures` arm that does nothing. The platform
-  windows keep the default `external_texture_host() -> None`.
+- `gpui_renderer_metal`, `gpui_renderer_d3d11`: the empty
+  `PrimitiveBatch::ExternalTextures` arm already landed with ZSCAD-002 (gpui's
+  tests don't build without it). The platform windows keep the default
+  `external_texture_host() -> None`.
 - Add `// Not yet supported: see ZSCAD-090` style comments only where the
   reason is not obvious; otherwise rely on the trait default.
 - Web (`gpui_platform_web`, wgpu/webgl): decide and document: either it works
