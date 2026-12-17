@@ -120,6 +120,10 @@
     // The unit for image file sizes: "binary" (KiB, MiB) or decimal (KB, MB)
     "unit": "binary",
   },
+  // Native plugins compiled into Zed, keyed by plugin id. Changes take
+  // effect after a restart. For example:
+  // "native_plugins": { "mesh-viewer": { "enabled": false } }
+  "native_plugins": {},
   // Markdown preview settings
   "markdown_preview": {
     // The default font size for the markdown preview. Falls back to the UI font size if unset.
