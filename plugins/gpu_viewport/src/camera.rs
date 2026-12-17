@@ -1,4 +1,4 @@
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 
 use crate::Aabb;
 
@@ -59,9 +59,76 @@ impl Camera {
     }
 }
 
+/// The space a camera sees, as six planes whose positive sides face inwards.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "freebsd")),
+    expect(dead_code, reason = "only the wgpu backend reads it")
+)]
+pub(crate) struct Frustum {
+    planes: [Vec4; 6],
+}
+
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "freebsd")),
+    expect(dead_code, reason = "only the wgpu backend reads it")
+)]
+impl Frustum {
+    /// The frustum of a wgpu clip transform (depth 0 to 1).
+    pub(crate) fn of(clip_from_world: Mat4) -> Self {
+        let [x, y, z, w] = [0, 1, 2, 3].map(|row| clip_from_world.row(row));
+        Self {
+            planes: [w + x, w - x, w + y, w - y, z, w - z],
+        }
+    }
+
+    /// Whether any of `bounds` may be in view. Conservative: a box near a
+    /// frustum corner can pass without being visible.
+    pub(crate) fn intersects(&self, bounds: Aabb) -> bool {
+        self.planes.iter().all(|plane| {
+            let normal = plane.truncate();
+            let farthest_inwards = Vec3::select(normal.cmpge(Vec3::ZERO), bounds.max, bounds.min);
+            normal.dot(farthest_inwards) + plane.w >= 0.
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_frustum_keeps_what_the_camera_sees_and_culls_the_rest() {
+        let camera = Camera::default();
+        let frustum = Frustum::of(camera.clip_from_world(1.5));
+        let cube_at = |center: Vec3| Aabb {
+            min: center - Vec3::splat(0.5),
+            max: center + Vec3::splat(0.5),
+        };
+        let towards_eye = (camera.eye() - camera.target).normalize();
+
+        assert!(frustum.intersects(cube_at(camera.target)));
+        assert!(
+            frustum.intersects(Aabb {
+                min: Vec3::splat(-1000.),
+                max: Vec3::splat(1000.),
+            }),
+            "a box around the eye"
+        );
+        assert!(
+            !frustum.intersects(cube_at(camera.eye() + towards_eye * 5.)),
+            "behind the eye"
+        );
+        assert!(
+            !frustum.intersects(cube_at(camera.target - towards_eye * 5000.)),
+            "past the far plane"
+        );
+        let sideways = towards_eye.cross(Vec3::Z).normalize();
+        assert!(
+            !frustum.intersects(cube_at(camera.target + sideways * 100.)),
+            "far to the side"
+        );
+    }
 
     fn in_clip_space(clip_from_world: Mat4, point: Vec3) -> bool {
         let clip = clip_from_world.project_point3(point);

@@ -1,13 +1,15 @@
 //! Shows a coloured torus in a viewport that fills a resizable window, beside
 //! a panel that can be dragged to resize the viewport the way a split does.
 //!
-//! The viewport renders only when its size, the scene or the camera change;
-//! the count of GPU submissions under the viewport shows it staying idle.
+//! The viewport renders only when its size, the scene, the camera or its
+//! appearance change; the count of GPU submissions under the viewport shows
+//! it staying idle. Buttons switch the shading mode and back faces; a
+//! see-through box beside the torus shows transparency.
 
 use std::f32::consts::TAU;
 
 use assets::Assets;
-use gpu_viewport::{Camera, MeshData, Scene, Viewport, viewport};
+use gpu_viewport::{Camera, Instance, MeshData, Scene, Viewport, glam::Mat4, viewport};
 use gpui::{Bounds, DragMoveEvent, Entity, Pixels, WindowBounds, WindowOptions, px, size};
 use settings::SettingsStore;
 use theme::LoadThemes;
@@ -56,14 +58,11 @@ impl Render for PanelDivider {
 impl ViewportExample {
     fn new(cx: &mut Context<Self>) -> Self {
         let mut scene = Scene::new();
-        let camera = match scene.insert_mesh(torus(3., 1.)) {
-            Ok(_) => scene.bounds().map(Camera::framing).unwrap_or_default(),
-            Err(error) => {
-                log::error!("the example's torus is invalid: {error}");
-                Camera::default()
-            }
-        };
-        let viewport = cx.new(|_| Viewport::new(scene, camera));
+        if let Err(error) = add_meshes(&mut scene) {
+            log::error!("the example's meshes are invalid: {error}");
+        }
+        let camera = scene.bounds().map(Camera::framing).unwrap_or_default();
+        let viewport = cx.new(|cx| Viewport::new(scene, camera, cx));
         cx.observe(&viewport, |_, _, cx| cx.notify()).detach();
         Self {
             viewport,
@@ -75,6 +74,7 @@ impl ViewportExample {
 impl Render for ViewportExample {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let submissions = self.viewport.read(cx).gpu_submissions();
+        let appearance = self.viewport.read(cx).appearance();
         h_flex()
             .size_full()
             .bg(cx.theme().colors().background)
@@ -93,8 +93,25 @@ impl Render for ViewportExample {
                     .p_3()
                     .gap_2()
                     .child(Label::new("Drag the divider or the window's edges."))
+                    .child(Label::new(format!("{submissions} GPU submissions")).color(Color::Muted))
                     .child(
-                        Label::new(format!("{submissions} GPU submissions")).color(Color::Muted),
+                        Button::new("shading", format!("Shading: {:?}", appearance.shading))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.viewport.update(cx, Viewport::cycle_shading)
+                            })),
+                    )
+                    .child(
+                        Button::new(
+                            "back-faces",
+                            if appearance.show_back_faces {
+                                "Back faces: shown"
+                            } else {
+                                "Back faces: hidden"
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.viewport.update(cx, Viewport::toggle_back_faces)
+                        })),
                     ),
             )
             .child(
@@ -110,6 +127,38 @@ impl Render for ViewportExample {
                     }),
             )
             .child(viewport(self.viewport.clone()).flex_1().h_full())
+    }
+}
+
+/// A coloured torus, and a see-through box beside it.
+fn add_meshes(scene: &mut Scene) -> Result<(), gpu_viewport::SceneError> {
+    scene.insert_mesh(torus(3., 1.))?;
+    let cube = scene.insert_mesh(cube())?;
+    scene.set_instance(
+        cube,
+        Instance {
+            transform: Mat4::from_translation(gpu_viewport::glam::Vec3::new(5.5, 0., 0.))
+                * Mat4::from_scale(gpu_viewport::glam::Vec3::splat(2.)),
+            color: Some([0.3, 0.6, 1., 0.4]),
+            ..Instance::default()
+        },
+    )
+}
+
+/// A cube from -0.5 to 0.5, outward-facing.
+fn cube() -> MeshData {
+    let positions = (0..8)
+        .map(|corner| [0, 1, 2].map(|axis| ((corner >> axis) & 1) as f32 - 0.5))
+        .collect();
+    #[rustfmt::skip]
+    let indices = vec![
+        0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+        2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5,
+    ];
+    MeshData {
+        positions,
+        indices,
+        ..MeshData::default()
     }
 }
 

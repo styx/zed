@@ -23,12 +23,19 @@ pub struct MeshData {
 }
 
 impl MeshData {
-    /// The bytes a GPU copy of this mesh takes.
+    /// The bytes a GPU copy of this mesh takes, at most: its attributes and
+    /// as many feature edges as it can have.
     pub fn gpu_size(&self) -> u64 {
-        let colors = self.colors.as_ref().map_or(0, Vec::len);
+        let length = |attribute: Option<usize>| attribute.unwrap_or(0);
+        let edges = match &self.feature_edges {
+            Some(edges) => edges.len(),
+            None => self.indices.len(),
+        };
         (size_of_val(self.positions.as_slice())
-            + colors * size_of::<[f32; 4]>()
-            + size_of_val(self.indices.as_slice())) as u64
+            + length(self.normals.as_ref().map(Vec::len)) * size_of::<[f32; 3]>()
+            + length(self.colors.as_ref().map(Vec::len)) * size_of::<[f32; 4]>()
+            + size_of_val(self.indices.as_slice())
+            + edges * size_of::<[u32; 2]>()) as u64
     }
 
     fn validate(&self) -> Result<(), InvalidMesh> {
@@ -114,8 +121,10 @@ pub enum SceneError {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     pub transform: Mat4,
-    /// Linear RGBA, multiplied with the mesh's vertex colours.
-    pub color: [f32; 4],
+    /// Linear RGBA, multiplied with the mesh's vertex colours. `None` draws
+    /// the vertex colours as they are, or the theme's model colour when the
+    /// mesh has none. An alpha under 1 makes the mesh see-through.
+    pub color: Option<[f32; 4]>,
     pub visible: bool,
 }
 
@@ -123,7 +132,7 @@ impl Default for Instance {
     fn default() -> Self {
         Self {
             transform: Mat4::IDENTITY,
-            color: [1.; 4],
+            color: None,
             visible: true,
         }
     }
@@ -207,6 +216,14 @@ impl Default for Scene {
 pub(crate) struct SceneMesh {
     pub(crate) geometry: Geometry,
     pub(crate) instance: Instance,
+}
+
+impl SceneMesh {
+    /// The box around the mesh where its instance places it, or `None` for
+    /// a mesh without vertices.
+    pub(crate) fn world_bounds(&self) -> Option<Aabb> {
+        self.geometry.bounds?.transformed(&self.instance.transform)
+    }
 }
 
 #[cfg_attr(
@@ -302,7 +319,7 @@ impl Scene {
             .meshes
             .values()
             .filter(|mesh| mesh.instance.visible)
-            .filter_map(|mesh| mesh.geometry.bounds?.transformed(&mesh.instance.transform))
+            .filter_map(SceneMesh::world_bounds)
             .flat_map(|bounds| [bounds.min, bounds.max]);
         Aabb::enclosing(corners)
     }
@@ -622,14 +639,24 @@ mod tests {
     }
 
     #[test]
-    fn gpu_size_counts_positions_colors_and_indices() {
+    fn gpu_size_counts_every_uploaded_attribute_and_the_most_edges_there_can_be() {
         let mesh = MeshData {
             colors: Some(vec![[1.; 4]; 3]),
             normals: Some(vec![[0., 0., 1.]; 3]),
+            triangle_ids: Some(vec![7]),
+            ..triangle()
+        };
+        let given_edges = MeshData {
+            feature_edges: Some(vec![[0, 1]]),
             ..triangle()
         };
 
-        assert_eq!(triangle().gpu_size(), 3 * 12 + 3 * 4);
-        assert_eq!(mesh.gpu_size(), 3 * 12 + 3 * 16 + 3 * 4);
+        let positions_and_indices = 3 * 12 + 3 * 4;
+        assert_eq!(triangle().gpu_size(), positions_and_indices + 3 * 8);
+        assert_eq!(
+            mesh.gpu_size(),
+            positions_and_indices + 3 * 16 + 3 * 12 + 3 * 8
+        );
+        assert_eq!(given_edges.gpu_size(), positions_and_indices + 8);
     }
 }
