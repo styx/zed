@@ -82,7 +82,7 @@ fn cuboid(size: Vec3, cuts: u32) -> MeshData {
 /// A unit-radius UV sphere with normals. A `roughness` above zero moves
 /// each vertex in or out by up to that much, like a scanned surface, and
 /// leaves the normals to the renderer.
-fn sphere(segments: u32, rings: u32, roughness: f32) -> MeshData {
+pub(super) fn sphere(segments: u32, rings: u32, roughness: f32) -> MeshData {
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     for ring in 0..=rings {
@@ -173,6 +173,20 @@ fn render_modes(mesh: MeshData, scale: f32) -> Option<Vec<(&'static str, Vec<[u8
 }
 
 /// How many pixels differ by more than the channel tolerance.
+/// Whether `differing` pixels out of `total` is few enough for two images
+/// to count as the same.
+fn within_tolerance(differing: usize, total: usize) -> bool {
+    differing as f64 <= PIXEL_TOLERANCE * total as f64
+}
+
+#[test]
+fn half_a_percent_of_pixels_may_differ() {
+    let total = (WIDTH * HEIGHT) as usize;
+    assert!(within_tolerance(0, total));
+    assert!(within_tolerance(96, total));
+    assert!(!within_tolerance(97, total));
+}
+
 fn differing_pixels(actual: &[[u8; 4]], expected: &[[u8; 4]]) -> usize {
     actual
         .iter()
@@ -209,32 +223,35 @@ fn every_model_matches_its_reference_image_in_every_mode() {
                 to_image(&pixels)
                     .save(&path)
                     .expect("wrote the reference image");
-                continue;
-            }
-            let expected = match image::open(&path) {
-                Ok(image) => image.to_rgba8(),
-                Err(error) => {
-                    failures.push(format!("{name}: {error}"));
-                    continue;
-                }
-            };
-            let expected: Vec<[u8; 4]> = expected.pixels().map(|pixel| pixel.0).collect();
-            let differing = differing_pixels(&pixels, &expected);
-            if expected.len() != pixels.len()
-                || differing as f64 > PIXEL_TOLERANCE * pixels.len() as f64
-            {
-                let actual = std::env::temp_dir().join(format!("gpu_viewport_{name}"));
-                to_image(&pixels)
-                    .save(&actual)
-                    .expect("wrote the actual image");
-                failures.push(format!(
-                    "{name}: {differing} pixels differ; see {}",
-                    actual.display()
-                ));
+            } else if let Err(failure) = compare_with_reference(&name, &pixels) {
+                failures.push(failure);
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Checks `pixels` against the reference image `name`; on a mismatch, saves
+/// them next to the system's temporary files and says where.
+fn compare_with_reference(name: &str, pixels: &[[u8; 4]]) -> Result<(), String> {
+    let expected: Vec<[u8; 4]> = image::open(reference_directory().join(name))
+        .map_err(|error| format!("{name}: {error}"))?
+        .to_rgba8()
+        .pixels()
+        .map(|pixel| pixel.0)
+        .collect();
+    let differing = differing_pixels(pixels, &expected);
+    if expected.len() == pixels.len() && within_tolerance(differing, pixels.len()) {
+        return Ok(());
+    }
+    let actual = std::env::temp_dir().join(format!("gpu_viewport_{name}"));
+    to_image(pixels)
+        .save(&actual)
+        .expect("wrote the actual image");
+    Err(format!(
+        "{name}: {differing} pixels differ; see {}",
+        actual.display()
+    ))
 }
 
 #[test]
@@ -249,7 +266,7 @@ fn edges_look_the_same_on_models_from_a_tenth_of_a_millimetre_to_a_metre() {
     for ((mode, tiny), (_, large)) in tiny.iter().zip(&large) {
         let differing = differing_pixels(tiny, large);
         assert!(
-            differing as f64 <= PIXEL_TOLERANCE * tiny.len() as f64,
+            within_tolerance(differing, tiny.len()),
             "{mode}: {differing} pixels differ between 0.1 mm and 1 m"
         );
     }

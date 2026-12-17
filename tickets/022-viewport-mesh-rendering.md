@@ -5,7 +5,7 @@ epic: C, generic 3D viewport
 repo: zed
 depends_on: [ZSCAD-020]
 estimate: 6d
-status: in-progress
+status: review
 ---
 
 ## Context
@@ -80,3 +80,62 @@ the plan above, and why:
   `editor_background`, whichever contrasts more with the model colour. The
   grid colour comes with the grid (ZSCAD-023). `Instance::color` becomes an
   `Option`: `None` takes the palette's model colour.
+- **Rendering** (`wgpu_backend/renderer.rs`, shaders `viewport.wgsl` and
+  `composite.wgsl`): 4× MSAA when every target format (`Rgba8UnormSrgb`,
+  `Depth32Float`, `Rgba16Float`, `R8Unorm`) guarantees it, else 1×. The
+  opaque pass resolves into the registered texture. Surfaces use one of
+  four vertex layouts (with or without colours and normals); flat normals
+  come from screen-space derivatives. Lights are fixed in view space.
+- **Routing per mesh** (`Route::of`): x-ray sends everything through OIT;
+  wireframe draws wires; otherwise a see-through mesh (instance alpha or
+  any vertex alpha under 1) goes through OIT and the rest is solid, plus
+  edges in `SolidWithEdges`. OIT targets are made the first time a frame
+  needs them. X-ray draws surfaces at 30 % opacity, without back-face
+  colour.
+- **Edges and wires.** Edge quads are 1.25 logical pixels wide and pulled
+  towards the eye by two pixels' worth of distance, which is scale
+  invariant: the 0.1 mm and 1 m cube render the same. Wireframe is
+  see-through (no hidden-line removal) and antialiased by writing a
+  sample mask, so it needs neither blending nor sorting.
+- **Welding is exact.** Feature edges match vertices by identical
+  position. Meshes whose seams differ in the last float bit (a UV sphere
+  generated with `sin(TAU)`) show those seams as edges. Real STL and
+  indexed formats repeat positions exactly.
+- **Culling**: `camera::Frustum` (Gribb–Hartmann planes for depth 0..1)
+  against each mesh's world box (`SceneMesh::world_bounds`).
+- `MeshData::gpu_size` now counts normals and an upper bound on feature
+  edges (one per index, or the caller's list), so a mesh of about 600 k
+  triangles and up uploads on the background executor, where the edge
+  extraction also runs.
+- `Viewport::new(scene, camera, cx)`; `appearance()`, `set_appearance`,
+  `cycle_shading`, `toggle_back_faces`; `KEY_CONTEXT = "Viewport"`.
+
+## Status
+
+- Tests (48, plus one ignored measurement): feature edges (cube, unwelded
+  cube, folds below and above the angle, open and non-manifold edges,
+  degenerate triangles, sorted prefixes, given edges); edge angle range;
+  shading cycle; palette tokens and edge contrast; frustum culling; routes;
+  base colours; uniform sizes; on the GPU: lit triangle, antialiased
+  sides, back faces on and off, palette and vertex colours, wireframe
+  without fill, alpha and x-ray mixing layers, edges at 30° but not 120°
+  drawn over their faces, culling, appearance changes without re-uploads,
+  actions reaching the viewport only after a click focuses it.
+- Reference images: `test_data/reference/<model>_<mode>.png`, 160×120,
+  for cube, sphere, thin wall, coplanar faces (each face split into 32
+  coplanar triangles) and a 1 M triangle scan, in all four modes; checked
+  by eye. Compared with a tolerance (channel off by more than 24 on at most
+  0.5 % of pixels). `UPDATE_REFERENCE_IMAGES=1` rewrites them.
+- Performance (`cargo test --release -p gpu_viewport --lib -- --ignored
+  --nocapture frame_times`), 5 005 448 triangles at 2560×1440 on the
+  RTX 5070 Ti: solid 0.63 ms, solid + edges 0.60 ms, wireframe 1.26 ms,
+  x-ray 0.98 ms per frame (submit to finished). Upload with edge extraction
+  0.90 s, off the UI thread. **Not measured on a mid-range iGPU**: none is
+  available here, so the ticket's 60 fps iGPU target is unverified.
+- Quality tools: every function under CRAP 10, no duplication at rank
+  0.8 or above, mutation score 310/310 covered sites killed (the two
+  survivors were a vertex alpha of exactly 1 counting as see-through, now
+  pinned by `opaque_vertex_colours_hide_what_is_behind`, and the reference
+  images' tolerance, now `within_tolerance` with its own test).
+- **Why `review`, not `done`:** the iGPU half of the performance target
+  needs a machine with a mid-range iGPU. Everything else is met.

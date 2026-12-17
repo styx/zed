@@ -11,6 +11,7 @@
 
 mod appearance;
 mod camera;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod feature_edges;
 mod scene;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -94,10 +95,7 @@ impl Viewport {
     }
 
     pub fn set_camera(&mut self, camera: Camera, cx: &mut Context<Self>) {
-        if self.camera != camera {
-            self.camera = camera;
-            cx.notify();
-        }
+        replace_and_notify(&mut self.camera, camera, cx);
     }
 
     pub fn appearance(&self) -> Appearance {
@@ -105,10 +103,7 @@ impl Viewport {
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
-        if self.appearance != appearance {
-            self.appearance = appearance;
-            cx.notify();
-        }
+        replace_and_notify(&mut self.appearance, appearance, cx);
     }
 
     pub fn cycle_shading(&mut self, cx: &mut Context<Self>) {
@@ -156,6 +151,15 @@ impl Viewport {
     }
 }
 
+/// Redraws only for a real change, so that setting the same value again
+/// costs no GPU work.
+fn replace_and_notify<T: PartialEq>(slot: &mut T, value: T, cx: &mut Context<Viewport>) {
+    if *slot != value {
+        *slot = value;
+        cx.notify();
+    }
+}
+
 impl Focusable for Viewport {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -164,10 +168,6 @@ impl Focusable for Viewport {
 
 /// What a rendered frame depends on, apart from the scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "freebsd")),
-    expect(dead_code, reason = "only the wgpu backend reads it")
-)]
 pub(crate) struct Frame {
     pub(crate) size: DeviceSize,
     /// Device pixels per logical pixel.

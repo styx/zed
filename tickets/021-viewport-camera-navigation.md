@@ -38,7 +38,9 @@ zoom to cursor, standard views, and fit-to-scene, with keyboard parity.
   keymap files in `assets/keymaps` stay untouched. Vim users:
   avoid single letters without modifiers by default.
 - Focus: the element has a `FocusHandle`; focused ring follows the UI/UX
-  checklist.
+  checklist. (ZSCAD-022 already added the handle, `impl Focusable`, the
+  `Viewport` key context and focus on mouse down; 021 adds the ring and
+  the bindings.)
 
 ## Acceptance criteria
 

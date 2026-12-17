@@ -520,27 +520,70 @@ impl Renderer {
         let Some(targets) = targets.as_mut() else {
             return;
         };
-        let clip_from_world = frame.camera.clip_from_world(frame.size.aspect());
         queue.write_buffer(
             frame_uniforms_buffer,
             0,
             frame_uniforms(&frame, *sample_count).bytes(),
         );
+        let draws = routed_meshes(meshes, scene, &frame, queue);
+        let transparent: Vec<&GpuMesh> = draws
+            .iter()
+            .filter(|(_, route)| *route == Route::Transparent)
+            .map(|(mesh, _)| *mesh)
+            .collect();
 
-        let frustum = Frustum::of(clip_from_world);
-        let mut draws = Vec::new();
-        for (handle, mesh) in scene.meshes() {
-            let Some(gpu_mesh) = meshes.get(&handle) else {
-                continue;
-            };
-            if !mesh.instance.visible
-                || gpu_mesh.geometry.index_count == 0
-                || mesh
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("viewport"),
+        });
+        let passes = Passes {
+            pipelines,
+            frame_bind_group,
+        };
+        passes.draw_opaque(
+            &mut encoder,
+            targets,
+            &frame,
+            &draws,
+            !transparent.is_empty(),
+        );
+        if !transparent.is_empty() {
+            let transparency = targets.transparency.get_or_insert_with(|| {
+                TransparencyTargets::new(device, layouts, targets.size, *sample_count)
+            });
+            passes.draw_transparent(
+                &mut encoder,
+                transparency,
+                &targets.depth,
+                &targets.color_view,
+                &transparent,
+            );
+        }
+        if queue.submit([encoder.finish()]).is_none() {
+            log::error!("the viewport's GPU work didn't start");
+        }
+    }
+}
+
+/// The meshes the frame shows, each with how to draw it, their instance
+/// uniforms written. Hidden, empty and out-of-view meshes are left out.
+fn routed_meshes<'a>(
+    meshes: &'a HashMap<MeshHandle, GpuMesh>,
+    scene: &Scene,
+    frame: &Frame,
+    queue: &wgpu::Queue,
+) -> Vec<(&'a GpuMesh, Route)> {
+    let frustum = Frustum::of(frame.camera.clip_from_world(frame.size.aspect()));
+    scene
+        .meshes()
+        .filter(|(_, mesh)| mesh.instance.visible)
+        .filter_map(|(handle, mesh)| Some((meshes.get(&handle)?, mesh)))
+        .filter(|(gpu_mesh, mesh)| {
+            gpu_mesh.geometry.index_count > 0
+                && mesh
                     .world_bounds()
-                    .is_some_and(|bounds| !frustum.intersects(bounds))
-            {
-                continue;
-            }
+                    .is_none_or(|bounds| frustum.intersects(bounds))
+        })
+        .map(|(gpu_mesh, mesh)| {
             let has_colors = gpu_mesh.geometry.colors.is_some();
             let color = base_color(mesh.instance.color, has_colors, frame.palette.model);
             queue.write_buffer(
@@ -554,82 +597,150 @@ impl Renderer {
                 translucent,
                 gpu_mesh.pulled.is_some(),
             );
-            draws.push((gpu_mesh, route));
-        }
-        let transparent: Vec<&GpuMesh> = draws
-            .iter()
-            .filter(|(_, route)| *route == Route::Transparent)
-            .map(|(mesh, _)| *mesh)
-            .collect();
+            (gpu_mesh, route)
+        })
+        .collect()
+}
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("viewport"),
+/// What every pass binds.
+struct Passes<'a> {
+    pipelines: &'a Pipelines,
+    frame_bind_group: &'a wgpu::BindGroup,
+}
+
+impl Passes<'_> {
+    /// Clears to the background, draws everything but see-through surfaces,
+    /// and resolves into the registered texture. `keep_depth` keeps the
+    /// depth buffer for the transparent pass.
+    fn draw_opaque(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+        frame: &Frame,
+        draws: &[(&GpuMesh, Route)],
+        keep_depth: bool,
+    ) {
+        let [red, green, blue, alpha] = frame.palette.background.map(f64::from);
+        let (view, resolve_target) = match &targets.multisampled_color {
+            Some(multisampled) => (multisampled, Some(&targets.color_view)),
+            None => (&targets.color_view, None),
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("viewport_opaque"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: red,
+                        g: green,
+                        b: blue,
+                        a: alpha,
+                    }),
+                    store: store_unless(resolve_target.is_some()),
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.),
+                    store: store_unless(!keep_depth),
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
         });
+        pass.set_bind_group(0, self.frame_bind_group, &[]);
+        for (mesh, route) in draws {
+            match route {
+                Route::Solid | Route::SolidWithEdges => {
+                    draw_surface(&mut pass, &self.pipelines.solid, mesh)
+                }
+                Route::Wire => draw_wire(&mut pass, self.pipelines, mesh),
+                Route::Transparent => {}
+            }
+        }
+        for (mesh, route) in draws {
+            if *route == Route::SolidWithEdges {
+                draw_edges(&mut pass, self.pipelines, mesh, frame.appearance.edge_angle);
+            }
+        }
+    }
+
+    /// Accumulates the see-through surfaces, tested against the opaque depth,
+    /// and blends their average over the opaque image.
+    fn draw_transparent(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        transparency: &TransparencyTargets,
+        depth: &wgpu::TextureView,
+        color: &wgpu::TextureView,
+        meshes: &[&GpuMesh],
+    ) {
+        let resolved = transparency.resolved.as_ref();
+        let attachment = |view, resolve_target, clear: f64| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: clear,
+                        g: clear,
+                        b: clear,
+                        a: clear,
+                    }),
+                    store: store_unless(resolve_target.is_some()),
+                },
+                depth_slice: None,
+            })
+        };
         {
-            let [red, green, blue, alpha] = frame.palette.background.map(f64::from);
-            let (view, resolve_target) = match &targets.multisampled_color {
-                Some(multisampled) => (multisampled, Some(&targets.color_view)),
-                None => (&targets.color_view, None),
-            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("viewport_opaque"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: red,
-                            g: green,
-                            b: blue,
-                            a: alpha,
-                        }),
-                        store: store_unless(resolve_target.is_some()),
-                    },
-                    depth_slice: None,
-                })],
+                label: Some("viewport_transparent"),
+                color_attachments: &[
+                    attachment(
+                        &transparency.accumulation,
+                        resolved.map(|[accumulation, _]| accumulation),
+                        0.,
+                    ),
+                    attachment(
+                        &transparency.revealage,
+                        resolved.map(|[_, revealage]| revealage),
+                        1.,
+                    ),
+                ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.depth,
+                    view: depth,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.),
-                        store: store_unless(transparent.is_empty()),
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &*frame_bind_group, &[]);
-            for (mesh, route) in &draws {
-                match route {
-                    Route::Solid | Route::SolidWithEdges => {
-                        draw_surface(&mut pass, &pipelines.solid, mesh)
-                    }
-                    Route::Wire => draw_wire(&mut pass, pipelines, mesh),
-                    Route::Transparent => {}
-                }
-            }
-            for (mesh, route) in &draws {
-                if *route == Route::SolidWithEdges {
-                    draw_edges(&mut pass, pipelines, mesh, frame.appearance.edge_angle);
-                }
+            pass.set_bind_group(0, self.frame_bind_group, &[]);
+            for mesh in meshes {
+                draw_surface(&mut pass, &self.pipelines.transparent, mesh);
             }
         }
-        if !transparent.is_empty() {
-            let transparency = targets.transparency.get_or_insert_with(|| {
-                TransparencyTargets::new(device, layouts, targets.size, *sample_count)
-            });
-            draw_transparent(
-                &mut encoder,
-                transparency,
-                &targets.depth,
-                &targets.color_view,
-                pipelines,
-                frame_bind_group,
-                &transparent,
-            );
-        }
-        if queue.submit([encoder.finish()]).is_none() {
-            log::error!("the viewport's GPU work didn't start");
-        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("viewport_composite"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipelines.composite);
+        pass.set_bind_group(0, &transparency.composite_bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 }
 
@@ -689,82 +800,6 @@ fn draw_edges(
     let edge_bytes = u64::from(count) * size_of::<[u32; 2]>() as u64;
     pass.set_vertex_buffer(0, mesh.geometry.edges.slice(..edge_bytes));
     pass.draw(0..6, 0..count);
-}
-
-/// Accumulates the see-through surfaces, tested against the opaque depth,
-/// and blends their average over the opaque image.
-fn draw_transparent(
-    encoder: &mut wgpu::CommandEncoder,
-    transparency: &TransparencyTargets,
-    depth: &wgpu::TextureView,
-    color: &wgpu::TextureView,
-    pipelines: &Pipelines,
-    frame_bind_group: &wgpu::BindGroup,
-    meshes: &[&GpuMesh],
-) {
-    let resolved = transparency.resolved.as_ref();
-    let attachment = |view, resolve_target, clear: f64| {
-        Some(wgpu::RenderPassColorAttachment {
-            view,
-            resolve_target,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color {
-                    r: clear,
-                    g: clear,
-                    b: clear,
-                    a: clear,
-                }),
-                store: store_unless(resolve_target.is_some()),
-            },
-            depth_slice: None,
-        })
-    };
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("viewport_transparent"),
-            color_attachments: &[
-                attachment(
-                    &transparency.accumulation,
-                    resolved.map(|[accumulation, _]| accumulation),
-                    0.,
-                ),
-                attachment(
-                    &transparency.revealage,
-                    resolved.map(|[_, revealage]| revealage),
-                    1.,
-                ),
-            ],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Discard,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        pass.set_bind_group(0, frame_bind_group, &[]);
-        for mesh in meshes {
-            draw_surface(&mut pass, &pipelines.transparent, mesh);
-        }
-    }
-    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("viewport_composite"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: color,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Load,
-                store: wgpu::StoreOp::Store,
-            },
-            depth_slice: None,
-        })],
-        ..Default::default()
-    });
-    pass.set_pipeline(&pipelines.composite);
-    pass.set_bind_group(0, &transparency.composite_bind_group, &[]);
-    pass.draw(0..3, 0..1);
 }
 
 impl TransparencyTargets {
@@ -1326,6 +1361,29 @@ mod tests {
     }
 
     #[test]
+    fn opaque_vertex_colours_hide_what_is_behind() {
+        let (plain, _) = triangle(RED);
+        let colored = |color| MeshData {
+            colors: Some(vec![color; 3]),
+            ..plain.clone()
+        };
+        let behind = Instance {
+            transform: Mat4::from_translation(Vec3::new(0., 1., 0.)),
+            ..Instance::default()
+        };
+        let scene = scene_with([
+            (colored([1., 0., 0., 1.]), Instance::default()),
+            (colored([0., 1., 0., 1.]), behind),
+        ]);
+        let frame = test_frame(64, 48, Appearance::default(), facing_triangle());
+        let Some(renderer) = rendered(&scene, frame) else {
+            return;
+        };
+
+        assert_tinted(renderer.centre_pixel(), RED_PIXEL);
+    }
+
+    #[test]
     fn feature_edges_follow_the_angle_and_draw_over_their_faces() {
         // A pyramid seen from above: its four slanted edges fold by more than
         // 30° but less than 90°; its base is hidden.
@@ -1453,5 +1511,61 @@ mod tests {
                 .iter()
                 .all(|word| f32::from_bits(*word).is_finite())
         );
+    }
+
+    /// The ticket's performance target: 5 M triangles at 60 fps at 1440p.
+    /// Run in release: `cargo test --release -p gpu_viewport --lib --
+    /// --ignored --nocapture frame_times`.
+    #[test]
+    #[ignore = "a measurement, not a check; run it in release builds"]
+    fn frame_times_with_five_million_triangles() {
+        let Some(host) = headless_host() else {
+            return;
+        };
+        let device = (**host.device()).clone();
+        let mesh = super::super::reference_images::sphere(1582, 1582, 0.0005);
+        let triangles = mesh.indices.len() / 3;
+        let mut scene = Scene::new();
+        let handle = scene.insert_mesh(mesh).unwrap();
+        let geometry = &scene.mesh(handle).unwrap().geometry;
+        let started = std::time::Instant::now();
+        let uploaded =
+            GpuGeometry::upload(&device, geometry.data.as_ref().unwrap(), geometry.revision)
+                .unwrap();
+        println!(
+            "{triangles} triangles: upload with feature edges {:?}",
+            started.elapsed()
+        );
+        let mut renderer = Renderer::new(&host);
+        renderer.insert_geometry(handle, uploaded);
+        let camera = Camera::framing(scene.bounds().unwrap());
+        renderer.resize(test_frame(2560, 1440, Appearance::default(), camera).size);
+        for shading in [
+            Shading::Solid,
+            Shading::SolidWithEdges,
+            Shading::Wireframe,
+            Shading::XRay,
+        ] {
+            let frames = 60;
+            let mut elapsed = std::time::Duration::ZERO;
+            for frame_index in 0..=frames {
+                let camera = Camera {
+                    yaw: camera.yaw + frame_index as f32 * 0.01,
+                    ..camera
+                };
+                let frame = test_frame(2560, 1440, shaded(shading), camera);
+                let started = std::time::Instant::now();
+                renderer.render(frame, &scene);
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                // The first frame builds pipelines and targets.
+                if frame_index > 0 {
+                    elapsed += started.elapsed();
+                }
+            }
+            println!(
+                "{shading:?}: {:.2} ms per frame",
+                elapsed.as_secs_f64() * 1000. / frames as f64
+            );
+        }
     }
 }
