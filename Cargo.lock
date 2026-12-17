@@ -14441,6 +14441,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "preview_registry"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "project",
+ "settings",
+ "ui",
+ "workspace",
+]
+
+[[package]]
 name = "primefield"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
