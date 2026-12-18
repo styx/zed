@@ -13,6 +13,10 @@ path = "src/zed_plugins.rs"
 test = false
 doctest = false
 
+[features]
+mesh_viewer = ["dep:mesh_viewer"]
+
 [dependencies]
 gpui.workspace = true
+mesh_viewer = { workspace = true, optional = true }
 native_plugin.workspace = true

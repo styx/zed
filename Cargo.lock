@@ -11504,6 +11504,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b0c0a58258e368a8c47a4213e642ae7bf0226bc67dbcac48111accfb7a4fcf1"
 
 [[package]]
+name = "mesh_viewer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "editor",
+ "file_icons",
+ "fs",
+ "futures 0.3.34",
+ "gpu_viewport",
+ "gpui",
+ "multi_buffer",
+ "native_plugin",
+ "preview_registry",
+ "project",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ui",
+ "util",
+ "workspace",
+]
+
+[[package]]
 name = "micromap"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -23632,6 +23654,7 @@ name = "zed_plugins"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "mesh_viewer",
  "native_plugin",
 ]
 

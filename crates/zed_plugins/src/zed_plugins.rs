@@ -8,6 +8,9 @@ use gpui::App;
 use native_plugin::NativePlugin;
 
 pub fn init(cx: &mut App) {
-    let plugins: Vec<Arc<dyn NativePlugin>> = vec![];
+    let plugins: Vec<Arc<dyn NativePlugin>> = vec![
+        #[cfg(feature = "mesh_viewer")]
+        Arc::new(mesh_viewer::MeshViewerPlugin),
+    ];
     native_plugin::init(plugins, cx);
 }

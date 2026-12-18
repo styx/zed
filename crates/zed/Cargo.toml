@@ -14,6 +14,8 @@ workspace = true
 tracy = ["ztracing/tracy"]
 # LEAK_BACKTRACE=1 cargo run --features zed/track-project-leak --profile release-fast
 track-project-leak = ["gpui/leak-detection"]
+# Native plugins (see crates/zed_plugins).
+plugin-mesh-viewer = ["zed_plugins/mesh_viewer"]
 test-support = [
     "gpui/test-support",
     "dep:image",
