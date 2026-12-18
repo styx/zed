@@ -227,7 +227,9 @@ mod tests {
     use super::*;
     use crate::{Camera, DeviceSize, Instance};
     use glam::Vec3;
-    use gpui::{TestAppContext, VisualTestContext, px, size};
+    use gpui::{Entity, Render, TestAppContext, VisualTestContext, Window, px, size};
+    use std::sync::Arc;
+    use ui::prelude::*;
 
     #[gpui::test]
     fn an_idle_viewport_submits_nothing_however_often_the_window_redraws(cx: &mut TestAppContext) {
@@ -249,6 +251,53 @@ mod tests {
                 [true, false, false],
             );
         });
+    }
+
+    /// Zed's panes are cached views: they repaint only when a view inside
+    /// them is notified.
+    struct CachedPane(Entity<ViewportItem>);
+
+    impl Render for CachedPane {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                gpui::AnyView::from(self.0.clone())
+                    .cached(gpui::StyleRefinement::default().size_full()),
+            )
+        }
+    }
+
+    struct ViewportItem(Entity<Viewport>);
+
+    impl Render for ViewportItem {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_viewport_in_a_cached_view_renders_its_own_changes(cx: &mut TestAppContext) {
+        let Some(host) = headless_host() else {
+            return;
+        };
+        crate::tests::init_test(cx);
+        let viewport =
+            cx.new(|cx| Viewport::new(scene_with([triangle(RED)]), facing_triangle(), cx));
+        let (_pane, cx) =
+            cx.add_window_view(|_, cx| CachedPane(cx.new(|_| ViewportItem(viewport.clone()))));
+        cx.set_external_texture_host(Some(host as Arc<dyn gpui::ExternalTextureHost>));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let submissions = |cx: &mut VisualTestContext| {
+            viewport.read_with(cx, |viewport, _| viewport.gpu_submissions())
+        };
+        let before = submissions(cx);
+        assert!(before > 0, "the first frame renders");
+
+        let moved = facing_triangle().orbit(0.5, 0.);
+        viewport.update(cx, |viewport, cx| viewport.set_camera(moved, cx));
+        cx.run_until_parked();
+
+        assert_eq!(submissions(cx), before + 1);
     }
 
     #[gpui::test]

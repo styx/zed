@@ -9,7 +9,7 @@
 use std::f32::consts::TAU;
 
 use assets::Assets;
-use gpu_viewport::{Camera, Instance, MeshData, Scene, Viewport, glam::Mat4, viewport};
+use gpu_viewport::{Camera, Instance, MeshData, Scene, Viewport, glam::Mat4};
 use gpui::{Bounds, DragMoveEvent, Entity, Pixels, WindowBounds, WindowOptions, px, size};
 use settings::SettingsStore;
 use theme::LoadThemes;
@@ -126,7 +126,7 @@ impl Render for ViewportExample {
                         cx.new(|_| PanelDivider)
                     }),
             )
-            .child(viewport(self.viewport.clone()).flex_1().h_full())
+            .child(div().flex_1().h_full().child(self.viewport.clone()))
     }
 }
 

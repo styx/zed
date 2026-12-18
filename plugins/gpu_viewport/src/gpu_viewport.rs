@@ -1,8 +1,10 @@
 //! A GPUI element that shows a 3D [`Scene`], rendered with wgpu on the device
 //! and queue GPUI itself renders with, and composited without a copy.
 //!
-//! The embedding view owns an [`Entity<Viewport>`] and renders it with
-//! [`viewport`]. The viewport renders only when something that shows has
+//! The embedding view owns an [`Entity<Viewport>`] and adds it as a child,
+//! sized by its parent. The viewport is a view of its own, so its changes
+//! repaint it even inside cached views such as Zed's panes. It renders only
+//! when something that shows has
 //! changed (the scene, the camera, the theme or its size), so an idle
 //! viewport costs no GPU work.
 //!
@@ -185,6 +187,13 @@ fn replace_and_notify<T: PartialEq>(slot: &mut T, value: T, cx: &mut Context<Vie
     }
 }
 
+/// Fills its parent.
+impl Render for Viewport {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        viewport(cx.entity()).size_full()
+    }
+}
+
 impl Focusable for Viewport {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -230,22 +239,23 @@ impl DeviceSize {
     }
 }
 
-/// Renders `state` into the element's bounds. Size it like any element; it
-/// paints the style's background and border under the scene, and clips the
-/// scene to the style's corner radii.
-pub fn viewport(state: Entity<Viewport>) -> ViewportElement {
+/// Renders `state` into the element's bounds. It paints the style's
+/// background and border under the scene, and clips the scene to the style's
+/// corner radii. Only the viewport's own `render` uses it: an element alone
+/// isn't repainted inside a cached view when the viewport changes.
+pub(crate) fn viewport(state: Entity<Viewport>) -> ViewportElement {
     ViewportElement {
         state,
         style: StyleRefinement::default(),
     }
 }
 
-pub struct ViewportElement {
+pub(crate) struct ViewportElement {
     state: Entity<Viewport>,
     style: StyleRefinement,
 }
 
-pub struct ViewportLayout {
+pub(crate) struct ViewportLayout {
     style: Style,
     /// Shown instead of the scene where the window can't composite it.
     unsupported: Option<AnyElement>,
