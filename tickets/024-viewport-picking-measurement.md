@@ -23,7 +23,7 @@ status: todo
   ```
   Plus event `ViewportEvent::Picked(PickHit)` for click.
 - Highlight: `Scene::set_highlight(handle, triangle_ids)` draws an outline or
-  tint for a set of triangle ids (used by ZSCAD-055).
+  tint for a set of triangle ids (was for ZSCAD-055, now archived).
 - Measurement tool (action `viewport::Measure`): point-to-point distance,
   edge length, angle between faces, snapping to vertices/edges; result shown in
   a GPUI overlay; `escape` cancels.

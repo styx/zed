@@ -53,18 +53,17 @@ change to the section; it fails if two copies of a GPUI crate get linked.
 ┌──────────────────────────── plugins/ ──────────────────┴─────────────┐
 │ gpu_viewport      generic 3D viewport: element, camera, mesh render, │
 │                   overlays, picking, input devices                   │
-│ mesh_viewer       STL/3MF/OBJ project items (first consumer)         │
-│ openscad/openscad_sys      C++ core build + cxx bridge (Linux)       │
-│ openscad/openscad_engine   safe async engine API                     │
-│ openscad/openscad_preview  preview item, customizer, console, diags  │
+│ mesh_viewer       STL preview window (first consumer)                │
+│ openscad          live preview: runs `openscad` to export STL, shows │
+│                   it with mesh_viewer; customizer, console, diags    │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────── GPUI (fork) ─────────────────────────────┐
 │ gpui                 ExternalTexture primitive + interop accessor    │
 │ gpui_renderer_wgpu   texture host, draw pass (Linux, web)            │
 │ gpui_renderer_metal / gpui_renderer_d3d11   stubs (return None)      │
 └──────────────────────────────────────────────────────────────────────┘
-┌──────────────────────────── OpenSCAD (fork) ─────────────────────────┐
-│ headless static library target, no Qt; no API changes if avoidable  │
+┌──────────────────────────── OpenSCAD ────────────────────────────────┐
+│ the `openscad` program, unchanged (installed, or OPENSCAD_BINARY)    │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -89,26 +88,24 @@ change to the section; it fails if two copies of a GPUI crate get linked.
 | [ZSCAD-024](024-viewport-picking-measurement.md) | GPU picking and measurement | zed | 022 |
 | [ZSCAD-025](025-viewport-input-devices.md) | 3D mouse support (spacenavd) | zed | 021 |
 | **Epic D: mesh viewer** ||||
-| [ZSCAD-030](030-mesh-viewer.md) | STL/3MF/OBJ viewer as project items | zed | 011, 022 |
-| **Epic E: OpenSCAD engine** ||||
-| [ZSCAD-040](040-openscad-headless-library.md) | OpenSCAD: installable headless library target | openscad | – |
-| [ZSCAD-041](041-openscad-sys.md) | `openscad_sys`: build and `cxx` bridge | zed | 040 |
-| [ZSCAD-042](042-openscad-engine.md) | `openscad_engine`: safe async engine | zed | 041 |
+| [ZSCAD-030](030-mesh-viewer.md) | STL preview window | zed | 011, 022 |
 | **Epic F: OpenSCAD in Zed** ||||
 | [ZSCAD-050](050-openscad-language-support.md) | Language support (grammar, LSP) | zed | – |
-| [ZSCAD-051](051-openscad-preview-item.md) | Live preview item | zed | 011, 020, 042 |
+| [ZSCAD-051](051-openscad-preview-item.md) | Live preview through the openscad command line | zed | 011, 030 |
 | [ZSCAD-052](052-openscad-diagnostics.md) | Engine diagnostics in the editor | zed | 051 |
 | [ZSCAD-053](053-openscad-customizer-panel.md) | Customizer panel | zed | 051 |
 | [ZSCAD-054](054-openscad-console-panel.md) | Console panel | zed | 051 |
-| [ZSCAD-055](055-openscad-source-geometry-linking.md) | Source ↔ geometry linking | zed | 024, 051 |
 | [ZSCAD-056](056-openscad-render-export.md) | Full render and export actions | zed | 051 |
 | [ZSCAD-057](057-openscad-settings-docs.md) | Settings, keymaps, docs | zed | 051 |
 | **Epic G: later** ||||
-| [ZSCAD-060](060-csg-preview-renderer.md) | Image-based CSG preview (OpenCSG port) | zed | 022, 042 |
 | [ZSCAD-090](090-macos-windows-backends.md) | macOS and Windows backends | gpui, zed | 005 |
 
-Critical path: 001 → 002 → 003 → 020 → 022 → 051. The mesh viewer (030) proves
-the whole stack end-to-end before any C++ is involved.
+Critical path: 001 → 002 → 003 → 020 → 022 → 030 → 051. The OpenSCAD preview
+runs the `openscad` program to export STL and shows it in the mesh viewer
+(decided 2026-12-18). The plan to link OpenSCAD's C++ core into Zed (040–042)
+and what only it allowed (055 source ↔ geometry linking, 060 CSG preview) is in
+[`archive/`](archive/); it can come back as a speed-up. Tickets 052–057 were written for the engine
+library: check each against the command line before starting it.
 
 ## Conventions
 

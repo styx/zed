@@ -1,63 +1,84 @@
 ---
 id: ZSCAD-051
-title: Live preview item
+title: Live preview through the openscad command line
 epic: F, OpenSCAD in Zed
 repo: zed
-depends_on: [ZSCAD-011, ZSCAD-020, ZSCAD-042]
-estimate: 6d
+depends_on: [ZSCAD-011, ZSCAD-030]
+estimate: 2d
 status: todo
 ---
 
 ## Context
 
-Model: `svg_preview` / `markdown_preview` (following preview that tracks the
-active editor), but the content is a `gpu_viewport` fed by the engine.
+The goal is to edit OpenSCAD code in Zed and see the model next to it. The
+first plan linked OpenSCAD's C++ core into Zed (ZSCAD-040 to 042, now in
+`archive/`): weeks of build work before the first preview. On 2026-12-18 the
+user chose the short path for the first version: run the `openscad` program in
+the background to export STL, and show the result in the STL preview from
+ZSCAD-030, which already loads in the background, reloads keeping the camera,
+keeps the last good model when a load fails, and orbits/pans/zooms.
+
+The engine library can come back later as a speed-up if the command line turns
+out too slow; the preview item should not care where the STL comes from.
 
 ## Scope
 
-Crate `plugins/openscad/openscad_preview` (`NativePlugin`, `id = "openscad"`).
+Crate `plugins/openscad` (`NativePlugin`, `id = "openscad"`), depending on
+`mesh_viewer`.
 
-- `OpenScadPreview: Item` holding `Entity<Viewport>`, the source
-  `Entity<Buffer>`, the latest `JobOutput`, and the running `Job`.
-- Opening:
-  - `PreviewProvider` (ZSCAD-011) for buffers whose language is OpenSCAD,
-  - actions `openscad::OpenPreview`, `openscad::OpenPreviewToTheSide`,
-    `openscad::OpenFollowingPreview` (follows the active `.scad` editor).
-- Live update: subscribe to `BufferEvent::Edited`; debounce (setting,
-  default 300 ms) on the GPUI background executor timer; submit a `Preview`
-  job with the buffer snapshot text. Previous job is cancelled by supersede
-  (ZSCAD-042). Saving is not required.
-- Unsaved included files: build the `SourceOverlay` from open buffers in the
-  project; re-render when a dependency buffer is edited or a dependency file
-  changes on disk.
-- Keep the last good geometry visible while a new job runs or fails; show a
-  slim progress bar and an error badge in the item's toolbar.
-- Toolbar (pane toolbar item, like markdown preview's): render, export,
-  shading mode, view presets, toggles for axes/edges/scale, "auto-update"
-  switch.
-- Tab title `Preview <file name>`, icon from `file_icons`.
-- Persistence: `SerializableItem` so open previews and camera restore on
-  restart (workspace DB, like other items).
-- Remote projects: the engine runs locally and reads remote files through the
-  project (buffer text + overlay); document limitations for includes that are
-  not open (read through `project.fs()`/worktree; if unavailable, show a clear
-  message).
-- Workspace Trust: evaluating a `.scad` file executes no external programs,
-  but `import()` reads files: follow project trust settings, and refuse to
-  evaluate in untrusted worktrees until trusted (shown in the preview).
+- **Opening:** a `PreviewProvider` (ZSCAD-011) for editors whose file ends in
+  `.scad` (language support is ZSCAD-050 and not needed: go by the path), and
+  the actions `openscad::OpenPreview`, `openscad::OpenPreviewToTheSide`.
+- **Item:** `OpenScadPreview: Item` holding the source `Entity<Buffer>`, the
+  viewport (reuse `mesh_viewer`'s mesh display rather than copying it: pull out
+  what both need, keeping `MeshPreview`'s behaviour), the running render and
+  the last error. Tab title `Preview <file name>`.
+- **Rendering:** on buffer edits, debounced (300 ms, a constant for now), and
+  on save. Write the buffer text to a temporary file and run
+  `openscad -o <tmp>.stl --export-format binstl <tmp>.scad` on the background
+  executor (`smol::process` / `util::command`), with the source file's
+  directory on `OPENSCADPATH` and as the working directory so `include`/`use`
+  resolve. Check against the installed OpenSCAD 2021.01 whether relative
+  `import()` paths still resolve; if not, render the file on disk when the
+  buffer is clean and document the limit. A new edit kills the running process
+  (supersede); dropping the item kills it too.
+- **Which openscad:** `OPENSCAD_BINARY` env var, else `openscad` on `PATH`.
+  If it is missing, the preview says so and how to install it.
+- **Errors:** on a non-zero exit or an empty result, keep the last good model
+  and show the first `ERROR:` line of stderr (with file and line when given)
+  at the bottom of the preview, like `MeshPreview` does for corrupt files.
+  `ECHO:` and `WARNING:` lines are kept for ZSCAD-052/054.
+- **Progress:** a slim indeterminate bar while `openscad` runs.
 
 ## Touches existing code
 
-- `crates/zed_plugins/Cargo.toml`: optional `openscad_preview` dependency and the
-  feature `openscad = ["mesh_viewer", "dep:openscad_preview"]`.
-- `crates/zed_plugins/src/zed_plugins.rs`: one
-  `#[cfg(feature = "openscad")]` element in the `vec![...]`.
+- `crates/zed_plugins/Cargo.toml`: optional `openscad` dependency and the
+  feature `openscad = ["mesh_viewer", "dep:openscad"]`.
+- `crates/zed_plugins/src/zed_plugins.rs`: one `#[cfg(feature = "openscad")]`
+  element in the `vec![...]`.
 - `crates/zed/Cargo.toml`: feature `plugin-openscad = ["zed_plugins/openscad"]`.
+- Root `Cargo.toml`: workspace member and dependency.
 
 ## Acceptance criteria
 
-- Typing in a `.scad` buffer updates the preview within debounce + render
-  time; the UI never blocks (measured with Zed's frame timing in debug).
-- Closing the editor or preview cancels work; no leaked tasks.
-- Restart restores previews and camera.
-- Visual test with a fake engine backend: edit → job → mesh shown.
+- Typing in a `.scad` buffer updates the preview after the pause plus
+  openscad's run time; the UI never blocks.
+- A syntax error shows the message and line; the last good model stays.
+- Typing fast starts at most one `openscad` at a time; closing the preview
+  leaves no `openscad` process behind.
+- The camera stays where the user put it across updates.
+
+## Tests
+
+- A fake `openscad` (a small script in `test_data/`, chosen through
+  `OPENSCAD_BINARY`, or a trait seam if the env var is awkward in tests) that
+  copies a fixture STL or prints an error: edit → render → mesh shown; error →
+  message shown and old mesh kept; supersede kills the previous run.
+- One test with the real `openscad`, `#[ignore]` when it isn't installed.
+
+## Out of scope
+
+- Customizer (053), console (054), diagnostics in the editor (052), export
+  (056), settings (057), saving open previews across restarts.
+- The engine library, CSG preview and source ↔ geometry linking: see
+  `archive/`.
