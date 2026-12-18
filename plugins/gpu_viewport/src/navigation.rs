@@ -60,3 +60,40 @@ impl Drag {
 pub(crate) fn camera_after_scroll(camera: Camera, delta_y: Pixels) -> Camera {
     camera.zoom((-f32::from(delta_y) * ZOOM_PER_PIXEL).exp())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, px};
+
+    fn orbit_drag(camera: Camera, x: f32, y: f32) -> Camera {
+        let drag = Drag {
+            mode: DragMode::Orbit,
+            position: point(px(100.), px(100.)),
+        };
+        drag.camera_after_move(camera, point(px(100. + x), px(100. + y)), px(500.))
+    }
+
+    fn assert_near(actual: glam::Vec3, expected: glam::Vec3) {
+        assert!(actual.distance(expected) < 1e-3, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn dragging_turns_half_a_degree_per_pixel_and_the_model_follows_the_pointer() {
+        let camera = Camera::default();
+        let (right, _) = camera.screen_axes();
+
+        // 180 px right: a quarter turn, the eye going left so the model
+        // turns right with the pointer.
+        assert_near(
+            orbit_drag(camera, 180., 0.).eye(),
+            camera.target - right * camera.distance,
+        );
+        // 360 px down: half a turn up and over the top.
+        assert_near(
+            orbit_drag(camera, 0., 360.).eye(),
+            2. * camera.target - camera.eye(),
+        );
+        assert!(orbit_drag(camera, 0., 20.).eye().z > camera.eye().z);
+    }
+}

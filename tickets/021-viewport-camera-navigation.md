@@ -19,7 +19,7 @@ zoom to cursor, standard views, and fit-to-scene, with keyboard parity.
   perspective/orthographic, field of view, near/far computed from scene bounds
   so precision holds from 0.01 mm to 10 m models (reverse-Z depth).
 - Mouse (defaults match OpenSCAD, configurable in settings):
-  - left drag: orbit (turntable around Z by default; trackball as option),
+  - left drag: orbit (free rotation by default, like Onshape; turntable around Z as option),
   - right or middle drag / shift+left: pan,
   - wheel / pinch: zoom towards the point under the cursor (uses depth
     readback from ZSCAD-024 when available, else the target plane),
@@ -58,13 +58,17 @@ zoom to cursor, standard views, and fit-to-scene, with keyboard parity.
 The STL preview needed to pan and rotate before this ticket, so a first
 slice landed with ZSCAD-030 (`plugins/gpu_viewport/src/navigation.rs`):
 
-- `Camera::orbit(yaw, pitch)` (pitch stops at ±89°), `Camera::pan(drag,
-  view_height)` (the target follows the pointer exactly) and
-  `Camera::zoom(factor)`, on the existing yaw/pitch camera.
-- Left drag orbits (0.5° per pixel, turntable around Z), right, middle and
-  shift + left drags pan, the wheel zooms towards the target (one 20 px
-  notch ≈ a fifth of the distance). Back/forward buttons do nothing. A move
-  with no button held ends a drag whose release the viewport never saw.
-- Not configurable yet; this ticket still owns the quaternion camera, zoom
-  to cursor, double-click, touchpad gestures, actions, bindings and
-  transitions, and replaces the slice where they differ.
+- The camera holds a quaternion `orientation` (no yaw/pitch, no gimbal
+  lock); `Camera::orientation_at(yaw, pitch)` builds one with Z up on screen.
+- `Camera::orbit(across, up)` turns about the camera's own screen axes, with
+  no stops: like Onshape, dragging up carries on over the top (asked for by
+  the user on 2026-12-18). `Camera::pan(drag, view_height)` (the target
+  follows the pointer exactly) and `Camera::zoom(factor)`.
+- Left drag orbits (0.5° per pixel), right, middle and shift + left drags
+  pan, the wheel zooms towards the target (one 20 px notch ≈ a fifth of the
+  distance). Back/forward buttons do nothing. A move with no button held
+  ends a drag whose release the viewport never saw.
+- Not configurable yet; this ticket still owns the turntable option, zoom to
+  cursor, double-click, touchpad gestures, actions, bindings and
+  transitions, and replaces the slice where they differ. Free rotation is
+  the default; turntable (around world Z) becomes the option.

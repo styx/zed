@@ -1224,7 +1224,7 @@ mod tests {
     /// The camera of [`facing_triangle`], turned around to see its back.
     fn behind_triangle() -> Camera {
         Camera {
-            yaw: std::f32::consts::FRAC_PI_2,
+            orientation: Camera::orientation_at(std::f32::consts::FRAC_PI_2, 0.),
             ..facing_triangle()
         }
     }
@@ -1399,7 +1399,10 @@ mod tests {
             ..MeshData::default()
         };
         let from_above = Camera {
-            pitch: std::f32::consts::FRAC_PI_2 - 0.001,
+            orientation: Camera::orientation_at(
+                -std::f32::consts::FRAC_PI_4,
+                std::f32::consts::FRAC_PI_2,
+            ),
             distance: 4.,
             ..Camera::default()
         };
@@ -1549,10 +1552,7 @@ mod tests {
             let frames = 60;
             let mut elapsed = std::time::Duration::ZERO;
             for frame_index in 0..=frames {
-                let camera = Camera {
-                    yaw: camera.yaw + frame_index as f32 * 0.01,
-                    ..camera
-                };
+                let camera = camera.orbit(frame_index as f32 * 0.01, 0.);
                 let frame = test_frame(2560, 1440, shaded(shading), camera);
                 let started = std::time::Instant::now();
                 renderer.render(frame, &scene);

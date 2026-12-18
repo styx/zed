@@ -1,19 +1,16 @@
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
 use crate::Aabb;
 
-/// How close to straight up or down the camera can look.
-const MAX_PITCH: f32 = 89_f32.to_radians();
-
-/// An orbit camera around `target`, with Z up.
+/// An orbit camera around `target`. It turns freely, over the poles too, so
+/// "up" on screen is part of its orientation rather than always world Z.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     pub target: Vec3,
     pub distance: f32,
-    /// Radians around Z, from the X axis.
-    pub yaw: f32,
-    /// Radians above the XY plane.
-    pub pitch: f32,
+    /// Turns the camera's own axes (x right, y up, z from the target towards
+    /// the eye) into world axes.
+    pub orientation: Quat,
     /// Radians.
     pub vertical_fov: f32,
 }
@@ -23,14 +20,22 @@ impl Default for Camera {
         Self {
             target: Vec3::ZERO,
             distance: 10.,
-            yaw: -std::f32::consts::FRAC_PI_4,
-            pitch: 35_f32.to_radians(),
+            orientation: Self::orientation_at(-std::f32::consts::FRAC_PI_4, 35_f32.to_radians()),
             vertical_fov: 45_f32.to_radians(),
         }
     }
 }
 
 impl Camera {
+    /// The orientation that looks at the target from `yaw` radians around
+    /// world Z (from the X axis) and `pitch` radians above the XY plane, with
+    /// world Z pointing up on screen.
+    pub fn orientation_at(yaw: f32, pitch: f32) -> Quat {
+        // Looking from +X towards the target: right is +Y, up is +Z.
+        let from_x = Quat::from_mat3(&Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::X));
+        Quat::from_rotation_z(yaw) * Quat::from_rotation_y(-pitch) * from_x
+    }
+
     /// The default view, moved back far enough that all of `bounds` shows at
     /// any aspect ratio of at least 1.
     pub fn framing(bounds: Aabb) -> Self {
@@ -44,21 +49,21 @@ impl Camera {
     }
 
     pub fn eye(&self) -> Vec3 {
-        let direction = Vec3::new(
-            self.pitch.cos() * self.yaw.cos(),
-            self.pitch.cos() * self.yaw.sin(),
-            self.pitch.sin(),
-        );
-        self.target + direction * self.distance
+        self.target + self.orientation * Vec3::Z * self.distance
     }
 
-    /// Turns the camera around its target: `yaw` radians around Z, `pitch`
-    /// radians towards the pole above. The pitch stops short of the poles,
-    /// where "up" would stop being defined.
-    pub fn orbit(self, yaw: f32, pitch: f32) -> Self {
+    /// The world directions that point right and up on screen.
+    pub fn screen_axes(&self) -> (Vec3, Vec3) {
+        (self.orientation * Vec3::X, self.orientation * Vec3::Y)
+    }
+
+    /// Turns the camera around its target, about its own axes: `across`
+    /// radians towards its right and `up` radians towards its top. There are
+    /// no stops: carrying on upwards goes over the top and down the far side.
+    pub fn orbit(self, across: f32, up: f32) -> Self {
+        let turn = Quat::from_rotation_y(across) * Quat::from_rotation_x(-up);
         Self {
-            yaw: self.yaw + yaw,
-            pitch: (self.pitch + pitch).clamp(-MAX_PITCH, MAX_PITCH),
+            orientation: (self.orientation * turn).normalize(),
             ..self
         }
     }
@@ -67,9 +72,7 @@ impl Camera {
     /// follows a pointer drag of `drag` pixels (x right, y down) in a view
     /// `view_height` pixels tall.
     pub fn pan(self, drag: Vec2, view_height: f32) -> Self {
-        let forward = (self.target - self.eye()).normalize();
-        let right = forward.cross(Vec3::Z).normalize();
-        let up = right.cross(forward);
+        let (right, up) = self.screen_axes();
         let world_per_pixel = 2. * self.distance * (self.vertical_fov / 2.).tan() / view_height;
         Self {
             target: self.target + (up * drag.y - right * drag.x) * world_per_pixel,
@@ -92,7 +95,7 @@ impl Camera {
         let near = self.distance / 100.;
         let far = self.distance * 100.;
         Mat4::perspective_rh(self.vertical_fov, aspect, near, far)
-            * Mat4::look_at_rh(self.eye(), self.target, Vec3::Z)
+            * Mat4::look_at_rh(self.eye(), self.target, self.screen_axes().1)
     }
 }
 
@@ -160,11 +163,36 @@ mod tests {
             !frustum.intersects(cube_at(camera.target - towards_eye * 5000.)),
             "past the far plane"
         );
-        let sideways = towards_eye.cross(Vec3::Z).normalize();
+        let (right, up) = camera.screen_axes();
         assert!(
-            !frustum.intersects(cube_at(camera.target + sideways * 100.)),
-            "far to the side"
+            !frustum.intersects(cube_at(camera.target + right * 100.)),
+            "far to the right"
         );
+        assert!(
+            !frustum.intersects(cube_at(camera.target - right * 100.)),
+            "far to the left"
+        );
+        assert!(
+            !frustum.intersects(cube_at(camera.target + up * 100.)),
+            "far above"
+        );
+        assert!(
+            !frustum.intersects(cube_at(camera.target - up * 100.)),
+            "far below"
+        );
+    }
+
+    #[test]
+    fn a_box_touching_the_frustum_counts_as_in_view() {
+        let frustum = Frustum::of(Mat4::IDENTITY);
+        let point = |x, y, z| Aabb {
+            min: Vec3::new(x, y, z),
+            max: Vec3::new(x, y, z),
+        };
+
+        assert!(frustum.intersects(point(-1., 0., 0.5)));
+        assert!(frustum.intersects(point(0., 1., 0.)));
+        assert!(!frustum.intersects(point(0., 1.5, 0.5)));
     }
 
     fn in_clip_space(clip_from_world: Mat4, point: Vec3) -> bool {
@@ -231,24 +259,91 @@ mod tests {
         let start = Camera::default();
         let mut camera = start;
         for _ in 0..1000 {
-            camera = camera.orbit(0.3, -0.2).orbit(-0.3, 0.2);
+            camera = camera.orbit(0.3, -0.2).orbit(0., 0.2).orbit(-0.3, 0.);
         }
 
-        assert!((camera.yaw - start.yaw).abs() < 1e-4, "{camera:?}");
-        assert!((camera.pitch - start.pitch).abs() < 1e-4, "{camera:?}");
+        assert_near(camera.eye(), start.eye());
+        assert_near(camera.screen_axes().1, start.screen_axes().1);
+        assert!((camera.orientation.length() - 1.).abs() < 1e-5);
         assert_eq!(camera.target, start.target);
         assert_eq!(camera.distance, start.distance);
     }
 
     #[test]
-    fn orbiting_turns_around_z_and_stops_short_of_the_poles() {
-        let camera = Camera::default().orbit(std::f32::consts::FRAC_PI_2, 10.);
+    fn orbiting_across_turns_around_the_screen_up_axis() {
+        let start = Camera::default();
+        let camera = start.orbit(std::f32::consts::FRAC_PI_2, 0.);
 
-        assert!((camera.yaw - Camera::default().yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
-        assert!(camera.pitch < std::f32::consts::FRAC_PI_2);
-        assert!(camera.pitch > 80_f32.to_radians());
-        assert!(camera.clip_from_world(1.).is_finite());
-        assert!(Camera::default().orbit(0., -10.).pitch > -std::f32::consts::FRAC_PI_2);
+        let (right, up) = start.screen_axes();
+        assert_near(camera.eye(), start.target + right * start.distance);
+        assert_near(camera.screen_axes().1, up);
+    }
+
+    #[test]
+    fn orbiting_up_raises_the_eye() {
+        let start = Camera::default();
+
+        assert!(start.orbit(0., 0.1).eye().z > start.eye().z);
+        assert!(start.orbit(0., -0.1).eye().z < start.eye().z);
+    }
+
+    #[test]
+    fn angles_place_the_eye_on_a_sphere_with_z_up_on_screen() {
+        for (yaw, pitch) in [
+            (0., 0.),
+            (1., 0.5),
+            (-2., -1.2),
+            (0.3, std::f32::consts::FRAC_PI_2),
+        ] {
+            let camera = Camera {
+                orientation: Camera::orientation_at(yaw, pitch),
+                ..Camera::default()
+            };
+            let expected = Vec3::new(
+                pitch.cos() * yaw.cos(),
+                pitch.cos() * yaw.sin(),
+                pitch.sin(),
+            ) * camera.distance;
+
+            assert_near(camera.eye(), expected);
+            assert!(
+                camera.screen_axes().1.z >= 0. && camera.screen_axes().0.z.abs() < 1e-5,
+                "{yaw} {pitch}"
+            );
+            assert!(camera.clip_from_world(1.).is_finite());
+        }
+    }
+
+    fn assert_near(actual: Vec3, expected: Vec3) {
+        assert!(actual.distance(expected) < 1e-3, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn orbiting_up_carries_on_over_the_top() {
+        let start = Camera::default();
+        let mut camera = start;
+        for _ in 0..18 {
+            camera = camera.orbit(0., 10_f32.to_radians());
+        }
+
+        assert_near(camera.eye(), 2. * start.target - start.eye());
+    }
+
+    #[test]
+    fn a_full_turn_up_or_across_returns_to_the_start() {
+        let start = Camera::default();
+        let (mut up, mut across) = (start, start);
+        for _ in 0..36 {
+            up = up.orbit(0., 10_f32.to_radians());
+            across = across.orbit(10_f32.to_radians(), 0.);
+        }
+
+        assert_near(up.eye(), start.eye());
+        assert_near(across.eye(), start.eye());
+        assert_near(
+            up.clip_from_world(1.).project_point3(Vec3::Z),
+            start.clip_from_world(1.).project_point3(Vec3::Z),
+        );
     }
 
     #[test]
@@ -269,7 +364,7 @@ mod tests {
             "{on_screen} != {expected}"
         );
         assert_eq!(panned.distance, camera.distance);
-        assert_eq!((panned.yaw, panned.pitch), (camera.yaw, camera.pitch));
+        assert_eq!(panned.orientation, camera.orientation);
     }
 
     #[test]

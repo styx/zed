@@ -594,8 +594,8 @@ mod tests {
         );
 
         let camera = state.read_with(cx, |state, _| state.camera());
-        assert_ne!(camera.yaw, Camera::default().yaw);
-        assert_eq!(camera.pitch, Camera::default().pitch);
+        assert_ne!(camera.eye(), Camera::default().eye());
+        assert!((camera.screen_axes().1 - Camera::default().screen_axes().1).length() < 1e-5);
         assert_eq!(camera.target, Camera::default().target);
     }
 
@@ -613,7 +613,11 @@ mod tests {
 
             let camera = state.read_with(cx, |state, _| state.camera());
             assert_ne!(camera.target, Camera::default().target, "{button:?}");
-            assert_eq!(camera.yaw, Camera::default().yaw, "{button:?}");
+            assert_eq!(
+                camera.orientation,
+                Camera::default().orientation,
+                "{button:?}"
+            );
         }
     }
 

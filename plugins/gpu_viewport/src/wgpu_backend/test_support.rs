@@ -55,8 +55,7 @@ pub(super) fn facing_triangle() -> Camera {
     Camera {
         target: Vec3::ZERO,
         distance: 5.,
-        yaw: -std::f32::consts::FRAC_PI_2,
-        pitch: 0.,
+        orientation: Camera::orientation_at(-std::f32::consts::FRAC_PI_2, 0.),
         ..Camera::default()
     }
 }
