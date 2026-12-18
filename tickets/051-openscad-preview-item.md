@@ -38,7 +38,7 @@ Crate `plugins/openscad` (`NativePlugin`, `id = "openscad"`), depending on
   `openscad -o <tmp>.stl --export-format binstl <tmp>.scad` on the background
   executor (`smol::process` / `util::command`), with the source file's
   directory on `OPENSCADPATH` and as the working directory so `include`/`use`
-  resolve. Check against the installed OpenSCAD 2021.01 whether relative
+  resolve. Check against the installed OpenSCAD (2026.11-RC1) whether relative
   `import()` paths still resolve; if not, render the file on disk when the
   buffer is clean and document the limit. A new edit kills the running process
   (supersede); dropping the item kills it too.
