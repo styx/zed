@@ -13,6 +13,7 @@ mod appearance;
 mod camera;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod feature_edges;
+mod navigation;
 mod scene;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod wgpu_backend;
@@ -22,12 +23,14 @@ use std::any::TypeId;
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Element, ElementId, Entity, ExternalTextureId,
     ExternalTextureOptions, FocusHandle, Focusable, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, KeyContext, LayoutId, MouseDownEvent, Pixels, Refineable,
-    Size, Style, StyleRefinement, Styled, Window, actions,
+    InspectorElementId, IntoElement, KeyContext, LayoutId, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Refineable, ScrollEvent, Size, Style, StyleRefinement, Styled, Window,
+    actions,
 };
 use ui::prelude::*;
 
 use appearance::Palette;
+use navigation::{Drag, DragMode};
 
 pub use appearance::{Appearance, EdgeAngle, Shading};
 pub use camera::Camera;
@@ -61,6 +64,8 @@ pub struct Viewport {
     camera: Camera,
     appearance: Appearance,
     focus_handle: FocusHandle,
+    /// The pointer drag moving the camera, from button press to release.
+    drag: Option<Drag>,
     backend: Backend,
 }
 
@@ -71,6 +76,7 @@ impl Viewport {
             camera,
             appearance: Appearance::default(),
             focus_handle: cx.focus_handle(),
+            drag: None,
             backend: Backend::default(),
         }
     }
@@ -132,6 +138,25 @@ impl Viewport {
     /// keeps it unchanged however often the window redraws.
     pub fn gpu_submissions(&self) -> u64 {
         self.backend.submissions()
+    }
+
+    /// Follows the pointer during a drag. A move with no button held means
+    /// the release happened where the viewport couldn't see it, so the drag
+    /// ends.
+    fn drag_to(&mut self, event: &MouseMoveEvent, view_height: Pixels, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        if event.pressed_button.is_none() {
+            self.drag = None;
+            return;
+        }
+        let camera = drag.camera_after_move(self.camera, event.position, view_height);
+        self.drag = Some(Drag {
+            position: event.position,
+            ..drag
+        });
+        self.set_camera(camera, cx);
     }
 
     fn paint(
@@ -316,20 +341,66 @@ impl Element for ViewportElement {
 }
 
 impl ViewportElement {
-    /// Focuses the viewport on click, and runs its actions while it has focus.
+    /// Focuses the viewport on click, moves its camera with the pointer, and
+    /// runs its actions while it has focus.
     fn paint_interaction(&self, hitbox: &Hitbox, window: &mut Window, cx: &App) {
         let mut key_context = KeyContext::default();
         key_context.add(KEY_CONTEXT);
         window.set_key_context(key_context);
-        let focus_handle = self.state.read(cx).focus_handle.clone();
-        let hitbox = hitbox.clone();
-        window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
-                focus_handle.focus(window, cx);
-            }
-        });
+        self.on_press(hitbox.clone(), window, cx);
+        self.on_pointer_move(hitbox.bounds.size.height, window);
+        self.on_release(window);
+        self.on_scroll(hitbox.clone(), window);
         self.on_action::<CycleShading>(window, Viewport::cycle_shading);
         self.on_action::<ToggleBackFaces>(window, Viewport::toggle_back_faces);
+    }
+
+    /// A press on the viewport focuses it and starts a drag.
+    fn on_press(&self, hitbox: Hitbox, window: &mut Window, cx: &App) {
+        let focus_handle = self.state.read(cx).focus_handle.clone();
+        let state = self.state.clone();
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                focus_handle.focus(window, cx);
+                let drag = DragMode::for_press(event.button, event.modifiers).map(|mode| Drag {
+                    mode,
+                    position: event.position,
+                });
+                state.update(cx, |viewport, _| viewport.drag = drag);
+            }
+        });
+    }
+
+    /// Moves the camera while a drag is in progress, wherever the pointer is.
+    fn on_pointer_move(&self, view_height: Pixels, window: &mut Window) {
+        let state = self.state.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+            if phase == DispatchPhase::Bubble {
+                state.update(cx, |viewport, cx| viewport.drag_to(event, view_height, cx));
+            }
+        });
+    }
+
+    fn on_release(&self, window: &mut Window) {
+        let state = self.state.clone();
+        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+            if phase == DispatchPhase::Bubble {
+                state.update(cx, |viewport, _| viewport.drag = None);
+            }
+        });
+    }
+
+    fn on_scroll(&self, hitbox: Hitbox, window: &mut Window) {
+        let state = self.state.clone();
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                let delta = event.delta.pixel_delta(window.line_height());
+                state.update(cx, |viewport, cx| {
+                    let camera = navigation::camera_after_scroll(viewport.camera, delta.y);
+                    viewport.set_camera(camera, cx);
+                });
+            }
+        });
     }
 
     fn on_action<A: gpui::Action>(
@@ -389,7 +460,7 @@ mod unsupported_backend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, px, size};
+    use gpui::{Modifiers, MouseButton, Point, TestAppContext, point, px, size};
 
     #[test]
     fn device_size_rounds_to_physical_pixels_and_refuses_empty_areas() {
@@ -468,5 +539,139 @@ mod tests {
                 ..Appearance::default()
             }
         );
+    }
+
+    fn open_test_viewport(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<Viewport>,
+        Point<Pixels>,
+        &mut gpui::VisualTestContext,
+    ) {
+        init_test(cx);
+        let state = cx.new(|cx| Viewport::new(Scene::new(), Camera::default(), cx));
+        let (_view, cx) = cx.add_window_view(|_, _| TestView(state.clone()));
+        cx.run_until_parked();
+        let centre = cx
+            .debug_bounds("gpu-viewport-unsupported")
+            .expect("the viewport is laid out")
+            .center();
+        (state, centre, cx)
+    }
+
+    fn drag(
+        cx: &mut gpui::VisualTestContext,
+        from: Point<Pixels>,
+        by: Point<Pixels>,
+        button: MouseButton,
+        modifiers: Modifiers,
+    ) {
+        cx.simulate_mouse_down(from, button, modifiers);
+        cx.simulate_mouse_move(from + by, button, modifiers);
+        cx.simulate_mouse_up(from + by, button, modifiers);
+    }
+
+    #[gpui::test]
+    fn a_left_drag_orbits_around_the_target(cx: &mut TestAppContext) {
+        let (state, centre, cx) = open_test_viewport(cx);
+
+        drag(
+            cx,
+            centre,
+            point(px(40.), px(0.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+
+        let camera = state.read_with(cx, |state, _| state.camera());
+        assert_ne!(camera.yaw, Camera::default().yaw);
+        assert_eq!(camera.pitch, Camera::default().pitch);
+        assert_eq!(camera.target, Camera::default().target);
+    }
+
+    #[gpui::test]
+    fn right_middle_and_shift_left_drags_pan(cx: &mut TestAppContext) {
+        let (state, centre, cx) = open_test_viewport(cx);
+
+        for (button, modifiers) in [
+            (MouseButton::Right, Modifiers::none()),
+            (MouseButton::Middle, Modifiers::none()),
+            (MouseButton::Left, Modifiers::shift()),
+        ] {
+            state.update(cx, |state, cx| state.set_camera(Camera::default(), cx));
+            drag(cx, centre, point(px(10.), px(20.)), button, modifiers);
+
+            let camera = state.read_with(cx, |state, _| state.camera());
+            assert_ne!(camera.target, Camera::default().target, "{button:?}");
+            assert_eq!(camera.yaw, Camera::default().yaw, "{button:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn moving_after_the_button_is_released_changes_nothing(cx: &mut TestAppContext) {
+        let (state, centre, cx) = open_test_viewport(cx);
+        drag(
+            cx,
+            centre,
+            point(px(40.), px(0.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        let after_drag = state.read_with(cx, |state, _| state.camera());
+
+        cx.simulate_mouse_move(centre, None, Modifiers::none());
+
+        assert_eq!(state.read_with(cx, |state, _| state.camera()), after_drag);
+    }
+
+    #[gpui::test]
+    fn a_release_outside_the_window_ends_the_drag(cx: &mut TestAppContext) {
+        let (state, centre, cx) = open_test_viewport(cx);
+        cx.simulate_mouse_down(centre, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(centre, None, Modifiers::none());
+
+        cx.simulate_mouse_move(
+            centre + point(px(40.), px(0.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+
+        assert_eq!(
+            state.read_with(cx, |state, _| state.camera()),
+            Camera::default()
+        );
+    }
+
+    #[gpui::test]
+    fn back_and_forward_buttons_do_not_drag(cx: &mut TestAppContext) {
+        let (state, centre, cx) = open_test_viewport(cx);
+        let back = MouseButton::Navigate(gpui::NavigationDirection::Back);
+
+        drag(cx, centre, point(px(40.), px(10.)), back, Modifiers::none());
+
+        assert_eq!(
+            state.read_with(cx, |state, _| state.camera()),
+            Camera::default()
+        );
+    }
+
+    #[gpui::test]
+    fn scrolling_up_zooms_in_and_down_zooms_out(cx: &mut TestAppContext) {
+        let (state, centre, cx) = open_test_viewport(cx);
+        let scroll = |cx: &mut gpui::VisualTestContext, lines: f32| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: centre,
+                delta: gpui::ScrollDelta::Lines(point(0., lines)),
+                ..Default::default()
+            })
+        };
+
+        scroll(cx, 1.);
+        let zoomed_in = state.read_with(cx, |state, _| state.camera());
+        scroll(cx, -1.);
+        let back = state.read_with(cx, |state, _| state.camera());
+
+        assert!(zoomed_in.distance < Camera::default().distance);
+        assert!((back.distance - Camera::default().distance).abs() < 1e-4);
     }
 }

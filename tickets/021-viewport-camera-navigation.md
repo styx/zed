@@ -52,3 +52,19 @@ zoom to cursor, standard views, and fit-to-scene, with keyboard parity.
 
 - Unit tests for camera math (view/projection matrices, fit-to-bounds,
   unproject round-trip, turntable vs trackball).
+
+## Pulled forward into ZSCAD-030
+
+The STL preview needed to pan and rotate before this ticket, so a first
+slice landed with ZSCAD-030 (`plugins/gpu_viewport/src/navigation.rs`):
+
+- `Camera::orbit(yaw, pitch)` (pitch stops at ±89°), `Camera::pan(drag,
+  view_height)` (the target follows the pointer exactly) and
+  `Camera::zoom(factor)`, on the existing yaw/pitch camera.
+- Left drag orbits (0.5° per pixel, turntable around Z), right, middle and
+  shift + left drags pan, the wheel zooms towards the target (one 20 px
+  notch ≈ a fifth of the distance). Back/forward buttons do nothing. A move
+  with no button held ends a drag whose release the viewport never saw.
+- Not configurable yet; this ticket still owns the quaternion camera, zoom
+  to cursor, double-click, touchpad gestures, actions, bindings and
+  transitions, and replaces the slice where they differ.

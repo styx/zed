@@ -1,6 +1,9 @@
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::Aabb;
+
+/// How close to straight up or down the camera can look.
+const MAX_PITCH: f32 = 89_f32.to_radians();
 
 /// An orbit camera around `target`, with Z up.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +50,40 @@ impl Camera {
             self.pitch.sin(),
         );
         self.target + direction * self.distance
+    }
+
+    /// Turns the camera around its target: `yaw` radians around Z, `pitch`
+    /// radians towards the pole above. The pitch stops short of the poles,
+    /// where "up" would stop being defined.
+    pub fn orbit(self, yaw: f32, pitch: f32) -> Self {
+        Self {
+            yaw: self.yaw + yaw,
+            pitch: (self.pitch + pitch).clamp(-MAX_PITCH, MAX_PITCH),
+            ..self
+        }
+    }
+
+    /// Moves the camera and its target across the view so that the target
+    /// follows a pointer drag of `drag` pixels (x right, y down) in a view
+    /// `view_height` pixels tall.
+    pub fn pan(self, drag: Vec2, view_height: f32) -> Self {
+        let forward = (self.target - self.eye()).normalize();
+        let right = forward.cross(Vec3::Z).normalize();
+        let up = right.cross(forward);
+        let world_per_pixel = 2. * self.distance * (self.vertical_fov / 2.).tan() / view_height;
+        Self {
+            target: self.target + (up * drag.y - right * drag.x) * world_per_pixel,
+            ..self
+        }
+    }
+
+    /// Moves the camera towards its target (`factor` under 1) or away from
+    /// it (over 1).
+    pub fn zoom(self, factor: f32) -> Self {
+        Self {
+            distance: self.distance * factor,
+            ..self
+        }
     }
 
     /// Maps world space to wgpu clip space (depth 0 to 1) for a viewport of
@@ -187,5 +224,60 @@ mod tests {
 
         assert!(camera.distance > 0.);
         assert!(camera.clip_from_world(1.).is_finite());
+    }
+
+    #[test]
+    fn orbiting_there_and_back_returns_to_the_same_view() {
+        let start = Camera::default();
+        let mut camera = start;
+        for _ in 0..1000 {
+            camera = camera.orbit(0.3, -0.2).orbit(-0.3, 0.2);
+        }
+
+        assert!((camera.yaw - start.yaw).abs() < 1e-4, "{camera:?}");
+        assert!((camera.pitch - start.pitch).abs() < 1e-4, "{camera:?}");
+        assert_eq!(camera.target, start.target);
+        assert_eq!(camera.distance, start.distance);
+    }
+
+    #[test]
+    fn orbiting_turns_around_z_and_stops_short_of_the_poles() {
+        let camera = Camera::default().orbit(std::f32::consts::FRAC_PI_2, 10.);
+
+        assert!((camera.yaw - Camera::default().yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!(camera.pitch < std::f32::consts::FRAC_PI_2);
+        assert!(camera.pitch > 80_f32.to_radians());
+        assert!(camera.clip_from_world(1.).is_finite());
+        assert!(Camera::default().orbit(0., -10.).pitch > -std::f32::consts::FRAC_PI_2);
+    }
+
+    #[test]
+    fn panning_moves_the_target_with_the_pointer() {
+        let camera = Camera::default();
+        let (width, height) = (300., 200.);
+        let drag = glam::Vec2::new(30., -20.);
+
+        let panned = camera.pan(drag, height);
+        let clip = panned
+            .clip_from_world(width / height)
+            .project_point3(camera.target);
+        let on_screen = glam::Vec2::new((clip.x + 1.) / 2. * width, (1. - clip.y) / 2. * height);
+
+        let expected = glam::Vec2::new(width / 2., height / 2.) + drag;
+        assert!(
+            on_screen.distance(expected) < 0.01,
+            "{on_screen} != {expected}"
+        );
+        assert_eq!(panned.distance, camera.distance);
+        assert_eq!((panned.yaw, panned.pitch), (camera.yaw, camera.pitch));
+    }
+
+    #[test]
+    fn zooming_scales_the_distance_and_keeps_the_target() {
+        let camera = Camera::default();
+
+        assert_eq!(camera.zoom(0.5).distance, camera.distance * 0.5);
+        assert_eq!(camera.zoom(2.).distance, camera.distance * 2.);
+        assert_eq!(camera.zoom(0.5).target, camera.target);
     }
 }
