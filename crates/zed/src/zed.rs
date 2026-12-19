@@ -6407,6 +6407,9 @@ mod tests {
             if cfg!(feature = "plugin-mesh-viewer") {
                 expected_namespaces.extend(["mesh_viewer", "viewport"]);
             }
+            if cfg!(feature = "plugin-openscad") {
+                expected_namespaces.push("openscad");
+            }
             assert_eq!(
                 all_namespaces,
                 expected_namespaces

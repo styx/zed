@@ -16,6 +16,7 @@ tracy = ["ztracing/tracy"]
 track-project-leak = ["gpui/leak-detection"]
 # Native plugins (see crates/zed_plugins).
 plugin-mesh-viewer = ["zed_plugins/mesh_viewer"]
+plugin-openscad = ["plugin-mesh-viewer", "zed_plugins/openscad"]
 test-support = [
     "gpui/test-support",
     "dep:image",

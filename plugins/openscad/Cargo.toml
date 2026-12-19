@@ -1,0 +1,40 @@
+[package]
+name = "openscad"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+description = "A live 3D preview of OpenSCAD files, rendered by the openscad program, as a native plugin"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/openscad.rs"
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+file_icons.workspace = true
+futures.workspace = true
+gpu_viewport.workspace = true
+gpui.workspace = true
+language.workspace = true
+mesh_viewer.workspace = true
+multi_buffer.workspace = true
+native_plugin.workspace = true
+preview_registry.workspace = true
+thiserror.workspace = true
+ui.workspace = true
+util.workspace = true
+workspace.workspace = true
+
+[dev-dependencies]
+editor = { workspace = true, features = ["test-support"] }
+fs.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+language = { workspace = true, features = ["test-support"] }
+project = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+which.workspace = true
+workspace = { workspace = true, features = ["test-support"] }

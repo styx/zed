@@ -11,6 +11,8 @@ pub fn init(cx: &mut App) {
     let plugins: Vec<Arc<dyn NativePlugin>> = vec![
         #[cfg(feature = "mesh_viewer")]
         Arc::new(mesh_viewer::MeshViewerPlugin),
+        #[cfg(feature = "openscad")]
+        Arc::new(openscad::OpenScadPlugin),
     ];
     native_plugin::init(plugins, cx);
 }

@@ -1,0 +1,33 @@
+#!/bin/sh
+# Stands in for `openscad` in tests. Logs each run to runs.log in its working
+# directory, then acts on the first word of the source it reads from stdin:
+#   cube        prints cube.stl
+#   triangle    prints triangle.stl
+#   error       fails like a syntax error on line 2
+#   slow <file> writes its process id to <file>, then waits a minute
+set -eu
+if [ "$*" != "-o - --export-format binstl -" ]; then
+    echo "ERROR: unexpected arguments: $*" >&2
+    exit 2
+fi
+here=$(dirname "$0")
+source=$(cat)
+echo "$source" >> runs.log
+case "$source" in
+    cube*) cat "$here/cube.stl" ;;
+    triangle*) cat "$here/triangle.stl" ;;
+    error*)
+        echo 'ECHO: "before the error"' >&2
+        echo 'ERROR: Parser error: syntax error in file <stdin>, line 2' >&2
+        echo "Can't parse file '<stdin>'!" >&2
+        exit 1
+        ;;
+    slow*)
+        echo $$ > "${source#slow }"
+        exec sleep 60
+        ;;
+    *)
+        echo "ERROR: the fake openscad can't render: $source" >&2
+        exit 2
+        ;;
+esac

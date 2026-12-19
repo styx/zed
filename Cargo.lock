@@ -12975,6 +12975,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "openscad"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "editor",
+ "file_icons",
+ "fs",
+ "futures 0.3.34",
+ "gpu_viewport",
+ "gpui",
+ "language",
+ "mesh_viewer",
+ "multi_buffer",
+ "native_plugin",
+ "preview_registry",
+ "project",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ui",
+ "util",
+ "which",
+ "workspace",
+]
+
+[[package]]
 name = "openssl"
 version = "0.10.81"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -23656,6 +23681,7 @@ dependencies = [
  "gpui",
  "mesh_viewer",
  "native_plugin",
+ "openscad",
 ]
 
 [[package]]

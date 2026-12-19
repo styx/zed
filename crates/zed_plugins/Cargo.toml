@@ -15,8 +15,10 @@ doctest = false
 
 [features]
 mesh_viewer = ["dep:mesh_viewer"]
+openscad = ["mesh_viewer", "dep:openscad"]
 
 [dependencies]
 gpui.workspace = true
 mesh_viewer = { workspace = true, optional = true }
 native_plugin.workspace = true
+openscad = { workspace = true, optional = true }

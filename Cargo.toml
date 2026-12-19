@@ -259,6 +259,7 @@ members = [
 
     "plugins/gpu_viewport",
     "plugins/mesh_viewer",
+    "plugins/openscad",
 
     #
     # Tooling
@@ -423,6 +424,7 @@ open_path_prompt = { path = "crates/open_path_prompt" }
 open_router = { path = "crates/open_router", features = ["schemars"] }
 openai_subscribed = { path = "crates/openai_subscribed" }
 opencode = { path = "crates/opencode" }
+openscad = { path = "plugins/openscad" }
 outline = { path = "crates/outline" }
 outline_panel = { path = "crates/outline_panel" }
 path = { path = "crates/path" }
