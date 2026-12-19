@@ -94,9 +94,9 @@ change to the section; it fails if two copies of a GPUI crate get linked.
 | [ZSCAD-051](051-openscad-preview-item.md) | Live preview through the openscad command line | zed | 011, 030 |
 | [ZSCAD-052](052-openscad-diagnostics.md) | OpenSCAD errors and warnings in the editor | zed | 051 |
 | [ZSCAD-053](053-openscad-customizer-panel.md) | Customizer | zed | 051 |
-| [ZSCAD-054](054-openscad-console-panel.md) | Console panel | zed | 051 |
 | [ZSCAD-056](056-openscad-render-export.md) | Full render and export actions | zed | 051 |
 | [ZSCAD-057](057-openscad-settings-docs.md) | Settings, keymaps, docs | zed | 051 |
+| [ZSCAD-054](054-openscad-console-panel.md) | Console panel (low priority, last) | zed | 051 |
 | **Epic G: later** ||||
 | [ZSCAD-090](090-macos-windows-backends.md) | macOS and Windows backends | gpui, zed | 005 |
 
@@ -105,7 +105,8 @@ runs the `openscad` program to export STL and shows it in the mesh viewer
 (decided 2026-12-18). The plan to link OpenSCAD's C++ core into Zed (040–042)
 and what only it allowed (055 source ↔ geometry linking, 060 CSG preview) is in
 [`archive/`](archive/); it can come back as a speed-up. Tickets 052–057 were written for the engine
-library: check each against the command line before starting it.
+library: check each against the command line before starting it. The console (054) is
+low priority and comes last, after 057 (decided 2026-12-19).
 
 ## Conventions
 

@@ -6,6 +6,7 @@ repo: zed
 depends_on: [ZSCAD-051]
 estimate: 2d
 status: todo
+priority: low (last in Epic F, decided 2026-12-19)
 ---
 
 ## Scope
