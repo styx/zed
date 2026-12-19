@@ -3,6 +3,7 @@
 //! `mesh_viewer::OpenPreview` from any tab whose file is one, including the
 //! tab Zed shows for a binary file it can't edit.
 
+mod mesh_display;
 mod mesh_preview;
 mod progress;
 mod stl;
@@ -15,7 +16,8 @@ use native_plugin::NativePlugin;
 use preview_registry::{PreviewPlacement, PreviewProvider};
 use workspace::{Pane, Workspace, invalid_item_view::InvalidItemView, item::ItemHandle};
 
-pub use mesh_preview::{MeshPreview, MeshSummary};
+pub use mesh_display::{MeshDisplay, MeshSummary, Progress, load_stl};
+pub use mesh_preview::MeshPreview;
 
 actions!(
     mesh_viewer,
@@ -407,7 +409,7 @@ mod tests {
             );
             assert_eq!(preview.summary(), None);
         });
-        assert!(test.cx.debug_bounds("mesh-preview-error").is_some());
+        assert!(test.cx.debug_bounds("mesh-display-error").is_some());
     }
 
     #[gpui::test]
@@ -429,10 +431,10 @@ mod tests {
                     .is_some_and(|error| error.contains("line 13"))
             );
         });
-        let preview_bounds = test.cx.debug_bounds("mesh-preview").expect("rendered");
+        let preview_bounds = test.cx.debug_bounds("mesh-display").expect("rendered");
         let error_bounds = test
             .cx
-            .debug_bounds("mesh-preview-error")
+            .debug_bounds("mesh-display-error")
             .expect("rendered");
         assert_eq!(
             error_bounds.bottom(),
@@ -449,7 +451,7 @@ mod tests {
             assert_eq!(preview.summary().map(|summary| summary.triangles), Some(1));
             assert_eq!(preview.error(), None);
         });
-        assert!(test.cx.debug_bounds("mesh-preview-error").is_none());
+        assert!(test.cx.debug_bounds("mesh-display-error").is_none());
     }
 
     #[gpui::test]
