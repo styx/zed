@@ -12,10 +12,13 @@ use gpui::{
 };
 use language::{Buffer, BufferEvent};
 use mesh_viewer::{MeshDisplay, MeshSummary, Progress, load_stl};
+use project::Project;
 use ui::Icon;
 use workspace::item::Item;
 
+use crate::diagnostics::ModelDiagnostics;
 use crate::export::OpenScad;
+use crate::messages::Message;
 
 /// How long typing has to pause before the model is rendered again.
 pub(crate) const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -28,22 +31,32 @@ pub struct OpenScadPreview {
     /// The next render: waiting for typing to pause, or running. Dropping
     /// it kills `openscad`, so there is never more than one.
     render: Option<Task<()>>,
+    diagnostics: ModelDiagnostics,
     _buffer_events: Subscription,
+    _clear_diagnostics: Subscription,
 }
 
 impl OpenScadPreview {
-    pub fn new(buffer: Entity<Buffer>, openscad: OpenScad, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        buffer: Entity<Buffer>,
+        openscad: OpenScad,
+        project: &Entity<Project>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let buffer_events = cx.subscribe(&buffer, |this, _, event, cx| match event {
             BufferEvent::Edited { .. } => this.schedule(Some(DEBOUNCE), cx),
             BufferEvent::Saved => this.schedule(None, cx),
             _ => {}
         });
+        let clear_diagnostics = cx.on_release(|this, cx| this.diagnostics.clear(cx));
         let mut preview = Self {
             display: MeshDisplay::new(cx),
             buffer,
             openscad,
             render: None,
+            diagnostics: ModelDiagnostics::new(project, cx),
             _buffer_events: buffer_events,
+            _clear_diagnostics: clear_diagnostics,
         };
         preview.schedule(None, cx);
         preview
@@ -92,13 +105,18 @@ impl OpenScadPreview {
             }) else {
                 return;
             };
-            let rendered = cx
+            let (rendered, messages) = cx
                 .background_spawn(async move {
-                    let stl = openscad.export_stl(source, directory.as_deref()).await?;
-                    load_stl(stl.as_slice(), stl.len() as u64)
+                    let export = openscad.export_stl(source, directory.as_deref()).await;
+                    let rendered = export
+                        .stl
+                        .map_err(anyhow::Error::from)
+                        .and_then(|stl| load_stl(stl.as_slice(), stl.len() as u64));
+                    (rendered, export.messages)
                 })
                 .await;
-            this.update(cx, |this, cx| this.finish(rendered, cx)).ok();
+            this.update(cx, |this, cx| this.finish(rendered, &messages, cx))
+                .ok();
         }));
         cx.notify();
     }
@@ -106,9 +124,13 @@ impl OpenScadPreview {
     fn finish(
         &mut self,
         rendered: anyhow::Result<(MeshData, MeshSummary)>,
+        messages: &[Message],
         cx: &mut Context<Self>,
     ) {
         self.render = None;
+        if let Some(root) = self.abs_path(cx) {
+            self.diagnostics.publish(messages, &root, cx);
+        }
         let file_name = self.file_name(cx);
         // openscad reads the source from stdin, so its messages name it that.
         let rendered = rendered.map_err(|error| {

@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use gpu_viewport::glam::Vec3;
 use gpu_viewport::{Aabb, Camera};
-use gpui::{Focusable as _, TestAppContext, VisualTestContext, WeakEntity};
+use gpui::{Focusable as _, TestAppContext, VisualTestContext};
+use language::{Diagnostic, DiagnosticEntry, DiagnosticSeverity, PointUtf16, Unclipped};
 use mesh_viewer::{MeshSummary, Progress};
 use project::Project;
 use workspace::item::Item as _;
@@ -135,6 +136,61 @@ impl TestWorkspace<'_> {
                 .update(cx, |buffer, cx| buffer.set_text(text, cx))
         });
         self.cx.run_until_parked();
+    }
+
+    /// Types `text` into the preview's buffer and waits for its render.
+    fn render_text(&mut self, preview: &Entity<OpenScadPreview>, text: &str) {
+        self.set_text(preview, text);
+        self.cx.executor().advance_clock(DEBOUNCE);
+        self.wait_for_render(preview);
+    }
+
+    fn project(&mut self) -> Entity<Project> {
+        self.workspace
+            .read_with(self.cx, |workspace, _| workspace.project().clone())
+    }
+
+    /// The (row, severity, message, source) of each diagnostic in `name`.
+    async fn diagnostics(
+        &mut self,
+        name: &str,
+    ) -> Vec<(u32, DiagnosticSeverity, String, Option<String>)> {
+        let path = self.path(name);
+        let open = self
+            .project()
+            .update(self.cx, |project, cx| project.open_local_buffer(path, cx));
+        let buffer = open.await.expect("the file opens");
+        self.cx.run_until_parked();
+        buffer.read_with(self.cx, |buffer, _| {
+            let snapshot = buffer.snapshot();
+            snapshot
+                .diagnostics_in_range::<_, PointUtf16>(0..snapshot.len(), false)
+                .map(|entry| {
+                    (
+                        entry.range.start.row,
+                        entry.diagnostic.severity,
+                        entry.diagnostic.message.to_string(),
+                        entry.diagnostic.source.clone(),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    async fn close(&mut self, preview: Entity<OpenScadPreview>) {
+        let id = preview.entity_id();
+        let weak_preview = preview.downgrade();
+        drop(preview);
+        let pane = self
+            .workspace
+            .read_with(self.cx, |workspace, _| workspace.active_pane().clone());
+        pane.update_in(self.cx, |pane, window, cx| {
+            pane.close_item_by_id(id, SaveIntent::Skip, window, cx)
+        })
+        .await
+        .expect("the preview closes");
+        self.cx.run_until_parked();
+        assert!(weak_preview.upgrade().is_none(), "the preview is gone");
     }
 
     fn summary(&mut self, preview: &Entity<OpenScadPreview>) -> Option<MeshSummary> {
@@ -359,6 +415,144 @@ async fn an_error_names_the_file_and_line_and_keeps_the_model(cx: &mut TestAppCo
     assert_eq!(test.error(&preview), None);
 }
 
+/// A diagnostic from a preview, as `TestWorkspace::diagnostics` lists it.
+fn from_openscad(
+    row: u32,
+    severity: DiagnosticSeverity,
+    message: &str,
+) -> (u32, DiagnosticSeverity, String, Option<String>) {
+    let source = Some("openscad".to_string());
+    (row, severity, message.to_string(), source)
+}
+
+#[gpui::test]
+async fn a_syntax_error_marks_its_line_until_fixed(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", "cube")], fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+    assert_eq!(test.diagnostics("model.scad").await, []);
+
+    test.render_text(&preview, "error\ncube(;");
+    assert_eq!(
+        test.diagnostics("model.scad").await,
+        [from_openscad(
+            1,
+            DiagnosticSeverity::ERROR,
+            "Parser error: syntax error"
+        )]
+    );
+
+    test.render_text(&preview, "cube");
+    assert_eq!(test.diagnostics("model.scad").await, []);
+}
+
+#[gpui::test]
+async fn warnings_go_to_the_files_they_name(cx: &mut TestAppContext) {
+    let files = [
+        ("model.scad", "cube"),
+        ("part.scad", "module part() {\n  cube(nope);\n}\n"),
+        ("other.scad", "x = 1;\n"),
+    ];
+    let mut test = test_workspace(&files, fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+
+    test.render_text(
+        &preview,
+        "cube\n\
+         say ECHO: \"not a diagnostic\"\n\
+         say WARNING: Ignoring unknown variable \"nope\" in file part.scad, line 2\n\
+         say WARNING: Ignoring unknown module 'part' in file <stdin>, line 3\n\
+         say WARNING: Can't open import file 'nope.stl', import() at line 2\n\
+         say WARNING: \"x\" was assigned on line 1 but was overwritten in file other.scad, line 1",
+    );
+    assert_eq!(
+        test.diagnostics("model.scad").await,
+        [from_openscad(
+            2,
+            DiagnosticSeverity::WARNING,
+            "Ignoring unknown module 'part'"
+        )]
+    );
+    assert_eq!(
+        test.diagnostics("part.scad").await,
+        [from_openscad(
+            1,
+            DiagnosticSeverity::WARNING,
+            "Ignoring unknown variable \"nope\""
+        )]
+    );
+    assert_eq!(
+        test.diagnostics("other.scad").await,
+        [from_openscad(
+            0,
+            DiagnosticSeverity::WARNING,
+            "\"x\" was assigned on line 1 but was overwritten"
+        )]
+    );
+
+    test.render_text(
+        &preview,
+        "cube\nsay WARNING: Ignoring unknown variable \"nope\" in file part.scad, line 2",
+    );
+    assert_eq!(test.diagnostics("model.scad").await, []);
+    assert_eq!(
+        test.diagnostics("part.scad").await,
+        [from_openscad(
+            1,
+            DiagnosticSeverity::WARNING,
+            "Ignoring unknown variable \"nope\""
+        )]
+    );
+    assert_eq!(
+        test.diagnostics("other.scad").await,
+        [],
+        "fixed files clear"
+    );
+}
+
+#[gpui::test]
+async fn closing_the_preview_clears_only_its_diagnostics(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", "cube")], fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+    let path = test.path("model.scad");
+    let project = test.project();
+    test.cx.update(|_, cx| {
+        let language_server = project.read(cx).languages().next_language_server_id();
+        let entry = DiagnosticEntry::new(
+            Unclipped(PointUtf16::new(0, 0))..Unclipped(PointUtf16::new(0, 4)),
+            Diagnostic {
+                source: Some("openscad-lsp".to_string()),
+                severity: DiagnosticSeverity::HINT,
+                message: "from a language server".into(),
+                is_primary: true,
+                ..Diagnostic::default()
+            },
+        );
+        project.read(cx).lsp_store().update(cx, |store, cx| {
+            store
+                .update_diagnostic_entries(language_server, path, None, None, vec![entry], cx)
+                .expect("the diagnostic is published")
+        });
+    });
+    let language_server = (
+        0,
+        DiagnosticSeverity::HINT,
+        "from a language server".to_string(),
+        Some("openscad-lsp".to_string()),
+    );
+
+    test.render_text(&preview, "error\ncube(;");
+    assert_eq!(
+        test.diagnostics("model.scad").await,
+        [
+            language_server.clone(),
+            from_openscad(1, DiagnosticSeverity::ERROR, "Parser error: syntax error")
+        ]
+    );
+
+    test.close(preview).await;
+    assert_eq!(test.diagnostics("model.scad").await, [language_server]);
+}
+
 #[gpui::test]
 async fn an_edit_kills_the_running_openscad(cx: &mut TestAppContext) {
     let mut test = test_workspace(&[], fake_openscad(), cx).await;
@@ -396,21 +590,10 @@ async fn closing_the_preview_kills_the_running_openscad(cx: &mut TestAppContext)
     std::fs::write(test.path("model.scad"), &source).expect("the file is written");
     test.open("model.scad").await;
     test.cx.dispatch_action(OpenPreview);
-    let preview: WeakEntity<OpenScadPreview> = test.only_preview().downgrade();
+    let preview = test.only_preview();
     let pid = test.slow_process();
 
-    let pane = test
-        .workspace
-        .read_with(test.cx, |workspace, _| workspace.active_pane().clone());
-    pane.update_in(test.cx, |pane, window, cx| {
-        let id = preview.entity_id();
-        pane.close_item_by_id(id, SaveIntent::Skip, window, cx)
-    })
-    .await
-    .expect("the preview closes");
-    test.cx.run_until_parked();
-
-    assert!(preview.upgrade().is_none(), "the preview is gone");
+    test.close(preview).await;
     test.wait_for_exit(pid);
 }
 
@@ -435,7 +618,7 @@ async fn a_missing_openscad_says_how_to_install_it(cx: &mut TestAppContext) {
 /// and relative imports resolve against the file's directory, even with
 /// unsaved changes.
 #[gpui::test]
-async fn the_real_openscad_renders_includes_and_imports(cx: &mut TestAppContext) {
+async fn the_real_openscad_renders_includes_and_imports_and_marks_errors(cx: &mut TestAppContext) {
     let openscad = OpenScad::from_env();
     if which::which(openscad.binary()).is_err() {
         eprintln!("skipped: openscad isn't installed");
@@ -445,6 +628,7 @@ async fn the_real_openscad_renders_includes_and_imports(cx: &mut TestAppContext)
         &[
             ("lib.scad", "module thing() cube(2);\n"),
             ("model.scad", "cube(1);\n"),
+            ("warn.scad", "module warn() {\n  cube(nope);\n}\n"),
         ],
         openscad,
         cx,
@@ -473,13 +657,31 @@ async fn the_real_openscad_renders_includes_and_imports(cx: &mut TestAppContext)
     assert_eq!(summary.triangles, 24, "both cubes");
     assert_eq!(summary.bounds.max.x, 6.);
 
-    test.set_text(&preview, "cube(1);\nsphere(;\n");
-    test.cx.executor().advance_clock(DEBOUNCE);
-    test.wait_for_render(&preview);
+    test.render_text(&preview, "use <warn.scad>\necho(1);\nwarn();\n");
+    assert_eq!(test.diagnostics("model.scad").await, []);
+    assert_eq!(
+        test.diagnostics("warn.scad").await,
+        [from_openscad(
+            1,
+            DiagnosticSeverity::WARNING,
+            "Ignoring unknown variable \"nope\""
+        )]
+    );
+
+    test.render_text(&preview, "cube(1);\nsphere(;\n");
     assert_eq!(
         test.error(&preview).as_deref(),
         Some("Couldn't preview model.scad: Parser error: syntax error in file model.scad, line 2")
     );
+    assert_eq!(
+        test.diagnostics("model.scad").await,
+        [from_openscad(
+            1,
+            DiagnosticSeverity::ERROR,
+            "Parser error: syntax error"
+        )]
+    );
+    assert_eq!(test.diagnostics("warn.scad").await, []);
 }
 
 #[gpui::test]
@@ -502,6 +704,7 @@ async fn a_program_that_cannot_run_says_why(cx: &mut TestAppContext) {
     let error = OpenScad::new(&not_executable)
         .export_stl("cube();".to_string(), None)
         .await
+        .stl
         .expect_err("a data file doesn't run");
     assert_eq!(
         error.to_string(),

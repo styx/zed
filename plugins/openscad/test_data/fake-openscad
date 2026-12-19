@@ -5,6 +5,7 @@
 #   triangle    prints triangle.stl
 #   error       fails like a syntax error on line 2
 #   slow <file> writes its process id to <file>, then waits a minute
+# Lines of the source starting with `say ` are printed to stderr first.
 set -eu
 if [ "$*" != "-o - --export-format binstl -" ]; then
     echo "ERROR: unexpected arguments: $*" >&2
@@ -13,6 +14,7 @@ fi
 here=$(dirname "$0")
 source=$(cat)
 echo "$source" >> runs.log
+echo "$source" | sed -n 's/^say //p' >&2
 case "$source" in
     cube*) cat "$here/cube.stl" ;;
     triangle*) cat "$here/triangle.stl" ;;

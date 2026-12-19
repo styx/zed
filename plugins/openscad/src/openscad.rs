@@ -4,7 +4,9 @@
 //! preview: from the eye button of an editor showing a `.scad` file, or with
 //! `openscad::OpenPreview`.
 
+mod diagnostics;
 mod export;
+mod messages;
 mod openscad_preview;
 
 use gpui::{Action, App, AppContext as _, Context, Entity, Global, SharedString, Window, actions};
@@ -145,7 +147,8 @@ fn open_preview(
         Some(preview) => preview,
         None => {
             let openscad = cx.global::<Program>().0.clone();
-            cx.new(|cx| OpenScadPreview::new(buffer, openscad, cx))
+            let project = workspace.project().clone();
+            cx.new(|cx| OpenScadPreview::new(buffer, openscad, &project, cx))
         }
     };
     pane.update(cx, |pane, cx| {

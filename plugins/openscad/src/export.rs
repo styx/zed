@@ -3,10 +3,12 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
+use std::process::{ExitStatus, Output};
 
 use futures::AsyncWriteExt as _;
 use util::command::{Child, Stdio, new_command};
+
+use crate::messages::{Message, parse_messages};
 
 /// The environment variable that names the `openscad` program to run.
 pub const BINARY_VARIABLE: &str = "OPENSCAD_BINARY";
@@ -32,6 +34,14 @@ pub enum ExportError {
     Failed(String),
 }
 
+/// What one run of `openscad` gave.
+#[derive(Debug)]
+pub struct Export {
+    pub stl: Result<Vec<u8>, ExportError>,
+    /// What it printed, also when it succeeded.
+    pub messages: Vec<Message>,
+}
+
 impl OpenScad {
     pub fn new(binary: impl Into<PathBuf>) -> Self {
         Self {
@@ -55,14 +65,42 @@ impl OpenScad {
         }
     }
 
-    /// Renders `source` and returns the model as binary STL. Relative
-    /// `include`, `use` and `import` paths resolve against `directory`.
-    /// Dropping the future kills the process.
-    pub async fn export_stl(
+    /// Renders `source` to binary STL. Relative `include`, `use` and
+    /// `import` paths resolve against `directory`. Dropping the future
+    /// kills the process.
+    pub async fn export_stl(&self, source: String, directory: Option<&Path>) -> Export {
+        let (output, written) = match self.run(source, directory).await {
+            Ok(ran) => ran,
+            Err(error) => {
+                return Export {
+                    stl: Err(error),
+                    messages: Vec::new(),
+                };
+            }
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // A program that exits without reading its input breaks the pipe:
+        // what it printed says more than that.
+        let stl = if output.status.success() {
+            written
+                .map(|()| output.stdout)
+                .map_err(|error| self.io_error(error))
+        } else {
+            Err(ExportError::Failed(failure_message(&stderr, output.status)))
+        };
+        Export {
+            stl,
+            messages: parse_messages(&stderr),
+        }
+    }
+
+    /// Runs `openscad` on `source`: what it printed, and whether all of
+    /// `source` was written to it.
+    async fn run(
         &self,
         source: String,
         directory: Option<&Path>,
-    ) -> Result<Vec<u8>, ExportError> {
+    ) -> Result<(Output, io::Result<()>), ExportError> {
         let mut child = self.spawn(directory)?;
         let stdin = child.stdin.take();
         let write = async move {
@@ -72,17 +110,7 @@ impl OpenScad {
             stdin.close().await
         };
         let (written, output) = futures::join!(write, child.output());
-        let output = output.map_err(|error| self.io_error(error))?;
-        // A program that exits without reading its input breaks the pipe:
-        // what it printed says more than that.
-        if !output.status.success() {
-            return Err(ExportError::Failed(failure_message(
-                &String::from_utf8_lossy(&output.stderr),
-                output.status,
-            )));
-        }
-        written.map_err(|error| self.io_error(error))?;
-        Ok(output.stdout)
+        Ok((output.map_err(|error| self.io_error(error))?, written))
     }
 
     fn spawn(&self, directory: Option<&Path>) -> Result<Child, ExportError> {

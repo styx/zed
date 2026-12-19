@@ -24,6 +24,7 @@ mesh_viewer.workspace = true
 multi_buffer.workspace = true
 native_plugin.workspace = true
 preview_registry.workspace = true
+project.workspace = true
 thiserror.workspace = true
 ui.workspace = true
 util.workspace = true
