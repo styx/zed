@@ -93,7 +93,7 @@ change to the section; it fails if two copies of a GPUI crate get linked.
 | [ZSCAD-050](050-openscad-language-support.md) | Language support (grammar, LSP) | zed | – |
 | [ZSCAD-051](051-openscad-preview-item.md) | Live preview through the openscad command line | zed | 011, 030 |
 | [ZSCAD-052](052-openscad-diagnostics.md) | OpenSCAD errors and warnings in the editor | zed | 051 |
-| [ZSCAD-053](053-openscad-customizer-panel.md) | Customizer panel | zed | 051 |
+| [ZSCAD-053](053-openscad-customizer-panel.md) | Customizer | zed | 051 |
 | [ZSCAD-054](054-openscad-console-panel.md) | Console panel | zed | 051 |
 | [ZSCAD-056](056-openscad-render-export.md) | Full render and export actions | zed | 051 |
 | [ZSCAD-057](057-openscad-settings-docs.md) | Settings, keymaps, docs | zed | 051 |
