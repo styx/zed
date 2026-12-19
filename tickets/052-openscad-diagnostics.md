@@ -99,6 +99,12 @@ the root file.
 
 - `crates/project/src/lsp_store.rs`: `pub fn next_diagnostic_group_id`
   (local stores only), so non-LSP sources get group ids that don't collide.
+- `crates/project/src/lsp_store.rs`: `update_diagnostic_entries` is no
+  longer behind `feature = "test-support"`. It was the only public way to
+  publish diagnostics for a path, and the plugin's tests passed only
+  because its dev-dependency turns that feature on; Zed itself did not
+  build (found on 2026-12-19). Check plugins with `cargo check -p <crate>`
+  (no test targets) as well as their tests.
 
 ## Acceptance criteria
 

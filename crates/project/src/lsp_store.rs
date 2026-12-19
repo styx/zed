@@ -10674,7 +10674,6 @@ impl LspStore {
         }
     }
 
-    #[cfg(feature = "test-support")]
     pub fn update_diagnostic_entries(
         &mut self,
         server_id: LanguageServerId,
