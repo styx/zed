@@ -4,10 +4,13 @@
 //! preview: from the eye button of an editor showing a `.scad` file, or with
 //! `openscad::OpenPreview`.
 
+mod customizer;
 mod diagnostics;
 mod export;
 mod messages;
 mod openscad_preview;
+mod parameter_sets;
+mod parameters;
 
 use gpui::{Action, App, AppContext as _, Context, Entity, Global, SharedString, Window, actions};
 use language::Buffer;
@@ -26,6 +29,8 @@ actions!(
         OpenPreview,
         /// Opens a live 3D preview of the active OpenSCAD file in the pane to the right.
         OpenPreviewToTheSide,
+        /// Hides or shows the customizer of the focused OpenSCAD preview.
+        ToggleCustomizer,
     ]
 );
 

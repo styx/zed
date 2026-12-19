@@ -1,5 +1,13 @@
 #!/bin/sh
-# Stands in for `openscad` in tests. Logs each run to runs.log in its working
+# Stands in for `openscad` in tests. Takes `-D name=value` arguments, then
+# `-o - --export-format binstl -` or `-o - --export-format param -`.
+#
+# The param export prints the source's lines that start with `param ` as the
+# parameter list, or fails like a syntax error if the source starts with
+# `error`.
+#
+# The STL export logs each run's source to runs.log and its definitions to
+# definitions.log (one line per run, space separated) in its working
 # directory, then acts on the first word of the source it reads from stdin:
 #   cube        prints cube.stl
 #   triangle    prints triangle.stl
@@ -7,13 +15,34 @@
 #   slow <file> writes its process id to <file>, then waits a minute
 # Lines of the source starting with `say ` are printed to stderr first.
 set -eu
-if [ "$*" != "-o - --export-format binstl -" ]; then
-    echo "ERROR: unexpected arguments: $*" >&2
-    exit 2
-fi
+definitions=""
+while [ "$#" -ge 2 ] && [ "$1" = "-D" ]; do
+    definitions="$definitions $2"
+    shift 2
+done
+case "$*" in
+    "-o - --export-format binstl -") format=stl ;;
+    "-o - --export-format param -") format=param ;;
+    *)
+        echo "ERROR: unexpected arguments: $*" >&2
+        exit 2
+        ;;
+esac
 here=$(dirname "$0")
 source=$(cat)
+if [ "$format" = param ]; then
+    case "$source" in
+        error*)
+            echo 'ERROR: Parser error: syntax error in file <stdin>, line 2' >&2
+            exit 1
+            ;;
+    esac
+    parameters=$(echo "$source" | sed -n 's/^param //p' | paste -sd, -)
+    echo "{\"parameters\":[$parameters],\"title\":\"<stdin>\"}"
+    exit 0
+fi
 echo "$source" >> runs.log
+echo "${definitions# }" >> definitions.log
 echo "$source" | sed -n 's/^say //p' >&2
 case "$source" in
     cube*) cat "$here/cube.stl" ;;

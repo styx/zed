@@ -1,4 +1,5 @@
-//! Runs the `openscad` program to turn source text into binary STL.
+//! Runs the `openscad` program to turn source text into binary STL, and to
+//! list the customizer parameters it declares.
 
 use std::ffi::OsString;
 use std::io;
@@ -9,6 +10,7 @@ use futures::AsyncWriteExt as _;
 use util::command::{Child, Stdio, new_command};
 
 use crate::messages::{Message, parse_messages};
+use crate::parameters::{Parameter, parse_parameters};
 
 /// The environment variable that names the `openscad` program to run.
 pub const BINARY_VARIABLE: &str = "OPENSCAD_BINARY";
@@ -65,11 +67,21 @@ impl OpenScad {
         }
     }
 
-    /// Renders `source` to binary STL. Relative `include`, `use` and
-    /// `import` paths resolve against `directory`. Dropping the future
-    /// kills the process.
-    pub async fn export_stl(&self, source: String, directory: Option<&Path>) -> Export {
-        let (output, written) = match self.run(source, directory).await {
+    /// Renders `source` to binary STL, with the `-D` `definitions`
+    /// (`name=value`). Relative `include`, `use` and `import` paths resolve
+    /// against `directory`. Dropping the future kills the process.
+    pub async fn export_stl(
+        &self,
+        source: String,
+        directory: Option<&Path>,
+        definitions: &[String],
+    ) -> Export {
+        let mut arguments = definitions
+            .iter()
+            .flat_map(|definition| ["-D", definition.as_str()])
+            .collect::<Vec<_>>();
+        arguments.extend(["-o", "-", "--export-format", "binstl", "-"]);
+        let (output, written) = match self.run(&arguments, source, directory).await {
             Ok(ran) => ran,
             Err(error) => {
                 return Export {
@@ -94,14 +106,32 @@ impl OpenScad {
         }
     }
 
-    /// Runs `openscad` on `source`: what it printed, and whether all of
-    /// `source` was written to it.
-    async fn run(
+    /// The customizer parameters `source` declares, with their values in
+    /// the source. Dropping the future kills the process.
+    pub async fn export_parameters(
         &self,
         source: String,
         directory: Option<&Path>,
+    ) -> anyhow::Result<Vec<Parameter>> {
+        let arguments = ["-o", "-", "--export-format", "param", "-"];
+        let (output, written) = self.run(&arguments, source, directory).await?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(ExportError::Failed(failure_message(&stderr, output.status)).into());
+        }
+        written.map_err(|error| self.io_error(error))?;
+        parse_parameters(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    /// Runs `openscad` with `arguments` on `source`: what it printed, and
+    /// whether all of `source` was written to it.
+    async fn run(
+        &self,
+        arguments: &[&str],
+        source: String,
+        directory: Option<&Path>,
     ) -> Result<(Output, io::Result<()>), ExportError> {
-        let mut child = self.spawn(directory)?;
+        let mut child = self.spawn(arguments, directory)?;
         let stdin = child.stdin.take();
         let write = async move {
             let mut stdin =
@@ -113,10 +143,10 @@ impl OpenScad {
         Ok((output.map_err(|error| self.io_error(error))?, written))
     }
 
-    fn spawn(&self, directory: Option<&Path>) -> Result<Child, ExportError> {
+    fn spawn(&self, arguments: &[&str], directory: Option<&Path>) -> Result<Child, ExportError> {
         let mut command = new_command(&self.binary);
         command
-            .args(["-o", "-", "--export-format", "binstl", "-"])
+            .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -14,7 +14,9 @@ use workspace::item::Item as _;
 use workspace::{AppState, MultiWorkspace, OpenOptions, SaveIntent};
 
 use super::*;
+use crate::customizer::Customizer;
 use crate::openscad_preview::DEBOUNCE;
+use crate::parameters::{NumberLimits, Parameter, ParameterKind, Step, Value};
 
 /// How long the tests wait for a real process before giving up.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -211,7 +213,12 @@ impl TestWorkspace<'_> {
 
     /// The sources openscad was run on, in order.
     fn runs(&self) -> Vec<String> {
-        std::fs::read_to_string(self.path("runs.log"))
+        self.log_lines("runs.log")
+    }
+
+    /// The lines the fake openscad logged to `name`.
+    fn log_lines(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.path(name))
             .unwrap_or_default()
             .lines()
             .map(str::to_string)
@@ -702,7 +709,7 @@ async fn a_program_that_cannot_run_says_why(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let not_executable = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/cube.stl");
     let error = OpenScad::new(&not_executable)
-        .export_stl("cube();".to_string(), None)
+        .export_stl("cube();".to_string(), None, &[])
         .await
         .stl
         .expect_err("a data file doesn't run");
@@ -712,5 +719,405 @@ async fn a_program_that_cannot_run_says_why(cx: &mut TestAppContext) {
             "couldn't run `{}`: Permission denied (os error 13)",
             not_executable.display()
         )
+    );
+}
+
+/// A model the fake `openscad` renders as a cube, declaring `count` (3 to 8,
+/// step 1, in group Holders), `center` (a checkbox), `size` (a vector) and
+/// `label` (text of at most 5 characters) and `shape` (a drop-down).
+const PARAMETRIC: &str = r#"cube
+param {"name":"count","caption":"How many","group":"Holders","initial":7.0,"min":3.0,"max":8.0,"step":1.0,"type":"number"}
+param {"name":"center","group":"Holders","initial":true,"type":"boolean"}
+param {"name":"size","group":"Shape","initial":[1.0,2.0],"type":"number"}
+param {"name":"label","group":"Shape","initial":"hi","maxLength":5,"type":"string"}
+param {"name":"shape","group":"Shape","initial":"round","options":[{"name":"Round","value":"round"},{"name":"Square","value":"square"}],"type":"string"}"#;
+
+impl TestWorkspace<'_> {
+    fn customizer(&mut self, preview: &Entity<OpenScadPreview>) -> Entity<Customizer> {
+        preview.read_with(self.cx, |preview, _| preview.customizer().clone())
+    }
+
+    /// The `-D` arguments of the last render.
+    fn last_definitions(&self) -> String {
+        self.log_lines("definitions.log")
+            .pop()
+            .expect("a render ran")
+    }
+
+    /// Changes the customizer as a click would, and waits for the render
+    /// that starts at once.
+    fn click(
+        &mut self,
+        preview: &Entity<OpenScadPreview>,
+        change: impl FnOnce(&mut Customizer, &mut Context<Customizer>),
+    ) {
+        let customizer = self.customizer(preview);
+        customizer.update(self.cx, change);
+        self.wait_for_render(preview);
+    }
+
+    /// Clicks the element tests find through `selector`.
+    fn click_on(&mut self, selector: &'static str) {
+        let bounds = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        self.cx
+            .simulate_click(bounds.center(), gpui::Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    /// Opens the drop-down found through `selector` and confirms `entry`
+    /// (`menu::SelectFirst` or `menu::SelectLast`).
+    fn pick(&mut self, selector: &'static str, entry: impl gpui::Action) {
+        self.click_on(selector);
+        // The menu takes focus two frames after it opens.
+        for _ in 0..2 {
+            self.cx.update(|window, cx| window.simulate_next_frame(cx));
+            self.cx.run_until_parked();
+        }
+        self.cx.dispatch_action(entry);
+        self.cx.dispatch_action(menu::Confirm);
+    }
+
+    /// Types `text` into a field of parameter `name`.
+    fn type_into(
+        &mut self,
+        preview: &Entity<OpenScadPreview>,
+        name: &str,
+        component: usize,
+        text: &str,
+    ) {
+        let customizer = self.customizer(preview);
+        let field = customizer
+            .read_with(self.cx, |customizer, _| {
+                customizer
+                    .field(name, component)
+                    .map(|field| field.input().clone())
+            })
+            .expect("the parameter has a field");
+        self.cx.update(|window, cx| {
+            let editor = field.read(cx).editor().clone();
+            editor.set_text(text, window, cx)
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn field_error(&mut self, preview: &Entity<OpenScadPreview>, name: &str) -> Option<String> {
+        let customizer = self.customizer(preview);
+        customizer.read_with(self.cx, |customizer, _| {
+            customizer
+                .field(name, 0)
+                .and_then(|field| field.error().map(|error| error.to_string()))
+        })
+    }
+}
+
+#[gpui::test]
+async fn the_customizer_shows_the_model_parameters(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", PARAMETRIC)], fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+
+    let customizer = test.customizer(&preview);
+    let names = customizer.read_with(test.cx, |customizer, _| {
+        customizer
+            .parameters()
+            .iter()
+            .map(|parameter| parameter.name.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(names, ["count", "center", "size", "label", "shape"]);
+    assert!(test.cx.debug_bounds("openscad-customizer").is_some());
+    assert!(
+        test.cx.debug_bounds("openscad-parameter-sets").is_none(),
+        "no model.json, no sets"
+    );
+    assert_eq!(test.last_definitions(), "", "the source's values");
+
+    test.render_text(&preview, "cube");
+    assert!(
+        test.cx.debug_bounds("openscad-customizer").is_none(),
+        "a model without parameters has no customizer"
+    );
+}
+
+#[gpui::test]
+async fn discrete_changes_render_at_once_and_reset_restores_the_source(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", PARAMETRIC)], fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+
+    test.click_on("openscad-toggle-center");
+    test.wait_for_render(&preview);
+    assert_eq!(test.last_definitions(), "center=false");
+
+    test.click(&preview, |customizer, cx| {
+        customizer.step("count", Step::Up, cx)
+    });
+    assert_eq!(test.last_definitions(), "count=8 center=false");
+    let runs = test.runs().len();
+    let customizer = test.customizer(&preview);
+    customizer.update(test.cx, |customizer, cx| {
+        customizer.step("count", Step::Up, cx)
+    });
+    test.cx.run_until_parked();
+    assert_eq!(test.runs().len(), runs, "8 is the maximum: nothing changed");
+
+    test.click(&preview, |customizer, cx| customizer.reset("count", cx));
+    assert_eq!(test.last_definitions(), "center=false");
+    test.click(&preview, |customizer, cx| {
+        customizer.set_value("center", Value::Bool(true), cx)
+    });
+    assert_eq!(
+        test.last_definitions(),
+        "",
+        "the source's value is no override"
+    );
+
+    let text = preview.read_with(test.cx, |preview, cx| preview.buffer().read(cx).text());
+    assert_eq!(text, PARAMETRIC, "the source never changes");
+}
+
+#[gpui::test]
+async fn typed_values_render_after_the_pause_unless_invalid(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", PARAMETRIC)], fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+
+    test.type_into(&preview, "count", 0, "5");
+    test.type_into(&preview, "size", 1, "4.5");
+    test.type_into(&preview, "label", 0, r#"a "b""#);
+    assert_eq!(
+        test.log_lines("definitions.log").len(),
+        1,
+        "typing hasn't paused yet"
+    );
+    test.cx.executor().advance_clock(DEBOUNCE);
+    test.wait_for_render(&preview);
+    assert_eq!(
+        test.last_definitions(),
+        r#"count=5 size=[1, 4.5] label="a \"b\"""#
+    );
+
+    test.type_into(&preview, "count", 0, "12");
+    assert_eq!(
+        test.field_error(&preview, "count").as_deref(),
+        Some("Between 3 and 8")
+    );
+    test.type_into(&preview, "label", 0, "too long");
+    test.type_into(&preview, "size", 0, "x");
+    test.cx.executor().advance_clock(DEBOUNCE);
+    test.cx.run_until_parked();
+    assert_eq!(
+        test.log_lines("definitions.log").len(),
+        2,
+        "invalid values aren't applied"
+    );
+
+    test.type_into(&preview, "count", 0, "6");
+    assert_eq!(test.field_error(&preview, "count"), None);
+    test.cx.executor().advance_clock(DEBOUNCE);
+    test.wait_for_render(&preview);
+    assert_eq!(
+        test.last_definitions(),
+        r#"count=6 size=[1, 4.5] label="a \"b\"""#
+    );
+
+    test.click(&preview, |customizer, cx| customizer.reset("count", cx));
+    let customizer = test.customizer(&preview);
+    let field = customizer
+        .read_with(test.cx, |customizer, _| {
+            customizer
+                .field("count", 0)
+                .map(|field| field.input().clone())
+        })
+        .expect("a field");
+    assert_eq!(
+        field.read_with(test.cx, |field, cx| field.text(cx)),
+        "7",
+        "the field follows the reset"
+    );
+}
+
+#[gpui::test]
+async fn the_step_buttons_and_tab_work_from_the_ui(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", PARAMETRIC)], fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+
+    let down = test
+        .cx
+        .debug_bounds("openscad-step-down-count")
+        .expect("a step button");
+    test.cx
+        .simulate_click(down.center(), gpui::Modifiers::none());
+    test.wait_for_render(&preview);
+    assert_eq!(test.last_definitions(), "count=6");
+
+    let customizer = test.customizer(&preview);
+    let (count, size) = customizer.read_with(test.cx, |customizer, _| {
+        let input = |name| {
+            customizer
+                .field(name, 0)
+                .map(|field| field.input().clone())
+                .expect("a field")
+        };
+        (input("count"), input("size"))
+    });
+    test.cx.update(|window, cx| {
+        let focus = count.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    for _ in 0..4 {
+        test.cx.dispatch_action(menu::SelectNext);
+    }
+    let focused_size = test
+        .cx
+        .update(|window, cx| size.read(cx).focus_handle(cx).contains_focused(window, cx));
+    assert!(
+        focused_size,
+        "tab goes from count past its buttons and the checkbox to size"
+    );
+}
+
+#[gpui::test]
+async fn a_drop_down_picks_an_option(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", PARAMETRIC)], fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+
+    test.pick("openscad-choice-shape", menu::SelectLast);
+    test.wait_for_render(&preview);
+    assert_eq!(test.last_definitions(), r#"shape="square""#);
+}
+
+#[gpui::test]
+async fn groups_collapse(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", PARAMETRIC)], fake_openscad(), cx).await;
+    test.preview("model.scad").await;
+    assert!(test.cx.debug_bounds("openscad-step-up-count").is_some());
+
+    let holders = test
+        .cx
+        .debug_bounds("openscad-group-Holders")
+        .expect("a group header");
+    test.cx
+        .simulate_click(holders.center(), gpui::Modifiers::none());
+    test.cx.run_until_parked();
+    assert!(test.cx.debug_bounds("openscad-step-up-count").is_none());
+    assert!(test.cx.debug_bounds("openscad-choice-shape").is_some());
+
+    let holders = test
+        .cx
+        .debug_bounds("openscad-group-Holders")
+        .expect("a group header");
+    test.cx
+        .simulate_click(holders.center(), gpui::Modifiers::none());
+    test.cx.run_until_parked();
+    assert!(test.cx.debug_bounds("openscad-step-up-count").is_some());
+}
+
+#[gpui::test]
+async fn a_parameter_set_applies_its_values(cx: &mut TestAppContext) {
+    let sets = r#"{"parameterSets": {
+        "Big": {"count": "8", "center": "true", "size": "[3, 4]", "label": "big"},
+        "Default": {"count": "7"}
+    }, "fileFormatVersion": "1"}"#;
+    let mut test = test_workspace(
+        &[("model.scad", PARAMETRIC), ("model.json", sets)],
+        fake_openscad(),
+        cx,
+    )
+    .await;
+    let preview = test.preview("model.scad").await;
+    let customizer = test.customizer(&preview);
+    let names = customizer.read_with(test.cx, |customizer, _| {
+        customizer
+            .parameter_sets()
+            .iter()
+            .map(|set| set.name.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(names, ["Big", "Default"]);
+
+    test.pick("openscad-parameter-sets", menu::SelectFirst);
+    test.wait_for_render(&preview);
+    assert_eq!(
+        test.last_definitions(),
+        r#"count=8 size=[3, 4] label="big""#
+    );
+    test.pick("openscad-parameter-sets", menu::SelectLast);
+    test.wait_for_render(&preview);
+    assert_eq!(test.last_definitions(), "");
+}
+
+#[gpui::test]
+async fn a_syntax_error_keeps_the_parameters_and_overrides(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", PARAMETRIC)], fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+    test.click(&preview, |customizer, cx| {
+        customizer.step("count", Step::Down, cx)
+    });
+
+    test.render_text(&preview, "error\ncube(;");
+    let customizer = test.customizer(&preview);
+    let count = customizer.read_with(test.cx, |customizer, _| customizer.parameters().len());
+    assert_eq!(count, 5);
+    assert_eq!(test.last_definitions(), "count=6");
+}
+
+#[gpui::test]
+async fn toggling_hides_and_shows_the_customizer(cx: &mut TestAppContext) {
+    let mut test = test_workspace(&[("model.scad", PARAMETRIC)], fake_openscad(), cx).await;
+    let preview = test.preview("model.scad").await;
+    test.cx.update(|window, cx| {
+        let focus = preview.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+
+    test.cx.dispatch_action(ToggleCustomizer);
+    test.cx.run_until_parked();
+    assert!(test.cx.debug_bounds("openscad-customizer").is_none());
+    test.cx.dispatch_action(ToggleCustomizer);
+    test.cx.run_until_parked();
+    assert!(test.cx.debug_bounds("openscad-customizer").is_some());
+}
+
+/// The installed `openscad` lists the customizer parameters and renders
+/// their overrides.
+#[gpui::test]
+async fn the_real_openscad_customizes_a_model(cx: &mut TestAppContext) {
+    let openscad = OpenScad::from_env();
+    if which::which(openscad.binary()).is_err() {
+        eprintln!("skipped: openscad isn't installed");
+        return;
+    }
+    let model = "/* [Size] */\n// Edge length\nsize = 10; // [1:20]\ncube(size);\n";
+    let mut test = test_workspace(&[("model.scad", model)], openscad, cx).await;
+    let preview = test.preview("model.scad").await;
+    assert_eq!(
+        test.summary(&preview).map(|summary| summary.bounds.max.x),
+        Some(10.)
+    );
+    let customizer = test.customizer(&preview);
+    let parameters =
+        customizer.read_with(test.cx, |customizer, _| customizer.parameters().to_vec());
+    assert_eq!(
+        parameters,
+        [Parameter {
+            name: "size".into(),
+            caption: Some("Edge length".into()),
+            group: "Size".into(),
+            default: Value::Number(10.),
+            kind: ParameterKind::Number(NumberLimits {
+                min: Some(1.),
+                max: Some(20.),
+                step: Some(1.),
+            }),
+        }]
+    );
+
+    test.click(&preview, |customizer, cx| {
+        customizer.set_value("size", Value::Number(2.), cx)
+    });
+    assert_eq!(
+        test.summary(&preview).map(|summary| summary.bounds.max.x),
+        Some(2.)
     );
 }
