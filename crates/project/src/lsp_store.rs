@@ -424,6 +424,13 @@ enum LanguageServerStartMode {
 }
 
 impl LocalLspStore {
+    /// A diagnostic group id no other diagnostic of this store has, for
+    /// sources other than language servers that publish through
+    /// `LspStore::update_diagnostic_entries`.
+    pub fn next_diagnostic_group_id(&mut self) -> usize {
+        post_inc(&mut self.next_diagnostic_group_id)
+    }
+
     fn can_start_language_server(&self, name: &LanguageServerName) -> bool {
         self.language_server_start_overrides
             .get(name)
